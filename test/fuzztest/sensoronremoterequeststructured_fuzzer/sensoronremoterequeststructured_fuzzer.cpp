@@ -36,10 +36,40 @@ using namespace Security::AccessToken;
 using Security::AccessToken::AccessTokenID;
 namespace {
 constexpr size_t DATA_MIN_SIZE = 4;
+constexpr size_t MIN_CALLS_PER_INPUT = 1;
 constexpr size_t MAX_CALLS_PER_INPUT = 3;
+constexpr size_t PERMS_COUNT = 2;
+constexpr size_t DCAPS_NUM = 0;
+constexpr size_t ACLS_NUM = 0;
+constexpr size_t MIN_IPC_CODE_INDEX = 0;
+constexpr size_t REWIND_READ_POS = 0;
+constexpr size_t PERM_INDEX_ACCELEROMETER = 0;
+constexpr size_t PERM_INDEX_MANAGE_SENSOR = 1;
+constexpr int FUZZ_SUCCESS = 0;
+constexpr size_t LOOP_START_INDEX = 0;
+constexpr size_t INDEX_OFFSET = 1;
 auto g_service = SensorDelayedSpSingleton<SensorService>::GetInstance();
 const std::u16string SENSOR_INTERFACE_TOKEN = u"OHOS.Sensors.ISensorService";
 static sptr<IRemoteObject> g_remote = new (std::nothrow) IPCObjectStub();
+const std::vector<ISensorServiceIpcCode> IPC_CODES = {
+    ISensorServiceIpcCode::COMMAND_ENABLE_SENSOR,
+    ISensorServiceIpcCode::COMMAND_DISABLE_SENSOR,
+    ISensorServiceIpcCode::COMMAND_GET_SENSOR_LIST,
+    ISensorServiceIpcCode::COMMAND_GET_SENSOR_LIST_BY_DEVICE,
+    ISensorServiceIpcCode::COMMAND_TRANSFER_DATA_CHANNEL,
+    ISensorServiceIpcCode::COMMAND_DESTROY_SENSOR_CHANNEL,
+    ISensorServiceIpcCode::COMMAND_SUSPEND_SENSORS,
+    ISensorServiceIpcCode::COMMAND_RESUME_SENSORS,
+    ISensorServiceIpcCode::COMMAND_GET_ACTIVE_INFO_LIST,
+    ISensorServiceIpcCode::COMMAND_CREATE_SOCKET_CHANNEL,
+    ISensorServiceIpcCode::COMMAND_DESTROY_SOCKET_CHANNEL,
+    ISensorServiceIpcCode::COMMAND_ENABLE_ACTIVE_INFO_C_B,
+    ISensorServiceIpcCode::COMMAND_DISABLE_ACTIVE_INFO_C_B,
+    ISensorServiceIpcCode::COMMAND_RESET_SENSORS,
+    ISensorServiceIpcCode::COMMAND_SET_DEVICE_STATUS,
+    ISensorServiceIpcCode::COMMAND_TRANSFER_CLIENT_REMOTE_OBJECT,
+    ISensorServiceIpcCode::COMMAND_DESTROY_CLIENT_REMOTE_OBJECT,
+};
 } // namespace
 
 void SetUpTestCase()
@@ -48,16 +78,16 @@ void SetUpTestCase()
     if (isPermSet) {
         return;
     }
-    const char **perms = new (std::nothrow) const char *[2];
+    const char **perms = new (std::nothrow) const char *[PERMS_COUNT];
     if (perms == nullptr) {
         return;
     }
-    perms[0] = "ohos.permission.ACCELEROMETER";
-    perms[1] = "ohos.permission.MANAGE_SENSOR";
+    perms[PERM_INDEX_ACCELEROMETER] = "ohos.permission.ACCELEROMETER";
+    perms[PERM_INDEX_MANAGE_SENSOR] = "ohos.permission.MANAGE_SENSOR";
     TokenInfoParams infoInstance = {
-        .dcapsNum = 0,
-        .permsNum = 2,
-        .aclsNum = 0,
+        .dcapsNum = DCAPS_NUM,
+        .permsNum = PERMS_COUNT,
+        .aclsNum = ACLS_NUM,
         .dcaps = nullptr,
         .perms = perms,
         .acls = nullptr,
@@ -81,72 +111,69 @@ void WriteSensorDescIPC(MessageParcel &datas, FuzzedDataProvider &fdp)
     (void)datas.WriteParcelable(&sensorDesc);
 }
 
+void FillEnableSensorParcel(MessageParcel &datas, FuzzedDataProvider &fdp)
+{
+    WriteSensorDescIPC(datas, fdp);
+    int64_t samplingPeriodNs = fdp.ConsumeIntegral<int64_t>();
+    int64_t maxReportDelayNs = fdp.ConsumeIntegral<int64_t>();
+    datas.WriteInt64(samplingPeriodNs);
+    datas.WriteInt64(maxReportDelayNs);
+}
+
+void FillDataChannelParcel(MessageParcel &datas, FuzzedDataProvider &fdp)
+{
+    int32_t fd = fdp.ConsumeIntegral<int32_t>();
+    datas.WriteFileDescriptor(fd);
+    if (g_remote != nullptr) {
+        datas.WriteRemoteObject(g_remote);
+    }
+}
+
+void FillRemoteObjectParcel(MessageParcel &datas)
+{
+    if (g_remote != nullptr) {
+        datas.WriteRemoteObject(g_remote);
+    }
+}
+
+void FillPidParcel(MessageParcel &datas, FuzzedDataProvider &fdp)
+{
+    int32_t pid = fdp.ConsumeIntegral<int32_t>();
+    datas.WriteInt32(pid);
+}
+
 void FillParcelByCode(ISensorServiceIpcCode code, MessageParcel &datas, FuzzedDataProvider &fdp)
 {
     switch (code) {
-        case ISensorServiceIpcCode::COMMAND_ENABLE_SENSOR: {
-            WriteSensorDescIPC(datas, fdp);
-            int64_t samplingPeriodNs = fdp.ConsumeIntegral<int64_t>();
-            int64_t maxReportDelayNs = fdp.ConsumeIntegral<int64_t>();
-            datas.WriteInt64(samplingPeriodNs);
-            datas.WriteInt64(maxReportDelayNs);
+        case ISensorServiceIpcCode::COMMAND_ENABLE_SENSOR:
+            FillEnableSensorParcel(datas, fdp);
             break;
-        }
-        case ISensorServiceIpcCode::COMMAND_DISABLE_SENSOR: {
+        case ISensorServiceIpcCode::COMMAND_DISABLE_SENSOR:
             WriteSensorDescIPC(datas, fdp);
             break;
-        }
-        case ISensorServiceIpcCode::COMMAND_GET_SENSOR_LIST: {
+        case ISensorServiceIpcCode::COMMAND_GET_SENSOR_LIST_BY_DEVICE:
+            datas.WriteInt32(fdp.ConsumeIntegral<int32_t>());
             break;
-        }
-        case ISensorServiceIpcCode::COMMAND_GET_SENSOR_LIST_BY_DEVICE: {
-            int32_t deviceId = fdp.ConsumeIntegral<int32_t>();
-            datas.WriteInt32(deviceId);
+        case ISensorServiceIpcCode::COMMAND_TRANSFER_DATA_CHANNEL:
+            FillDataChannelParcel(datas, fdp);
             break;
-        }
-        case ISensorServiceIpcCode::COMMAND_TRANSFER_DATA_CHANNEL: {
-            int32_t fd = fdp.ConsumeIntegral<int32_t>();
-            datas.WriteFileDescriptor(fd);
-            if (g_remote != nullptr) {
-                datas.WriteRemoteObject(g_remote);
-            }
-            break;
-        }
-        case ISensorServiceIpcCode::COMMAND_DESTROY_SENSOR_CHANNEL: {
-            if (g_remote != nullptr) {
-                datas.WriteRemoteObject(g_remote);
-            }
-            break;
-        }
-        case ISensorServiceIpcCode::COMMAND_SUSPEND_SENSORS:
-        case ISensorServiceIpcCode::COMMAND_RESUME_SENSORS:
-        case ISensorServiceIpcCode::COMMAND_GET_ACTIVE_INFO_LIST: {
-            int32_t pid = fdp.ConsumeIntegral<int32_t>();
-            datas.WriteInt32(pid);
-            break;
-        }
+        case ISensorServiceIpcCode::COMMAND_DESTROY_SENSOR_CHANNEL:
         case ISensorServiceIpcCode::COMMAND_CREATE_SOCKET_CHANNEL:
         case ISensorServiceIpcCode::COMMAND_DESTROY_SOCKET_CHANNEL:
         case ISensorServiceIpcCode::COMMAND_TRANSFER_CLIENT_REMOTE_OBJECT:
-        case ISensorServiceIpcCode::COMMAND_DESTROY_CLIENT_REMOTE_OBJECT: {
-            if (g_remote != nullptr) {
-                datas.WriteRemoteObject(g_remote);
-            }
+        case ISensorServiceIpcCode::COMMAND_DESTROY_CLIENT_REMOTE_OBJECT:
+            FillRemoteObjectParcel(datas);
             break;
-        }
-        case ISensorServiceIpcCode::COMMAND_ENABLE_ACTIVE_INFO_C_B:
-        case ISensorServiceIpcCode::COMMAND_DISABLE_ACTIVE_INFO_C_B:
-        case ISensorServiceIpcCode::COMMAND_RESET_SENSORS: {
+        case ISensorServiceIpcCode::COMMAND_SUSPEND_SENSORS:
+        case ISensorServiceIpcCode::COMMAND_RESUME_SENSORS:
+        case ISensorServiceIpcCode::COMMAND_GET_ACTIVE_INFO_LIST:
+            FillPidParcel(datas, fdp);
             break;
-        }
-        case ISensorServiceIpcCode::COMMAND_SET_DEVICE_STATUS: {
-            uint32_t deviceStatus = fdp.ConsumeIntegral<uint32_t>();
-            datas.WriteUint32(deviceStatus);
+        case ISensorServiceIpcCode::COMMAND_SET_DEVICE_STATUS:
+            datas.WriteUint32(fdp.ConsumeIntegral<uint32_t>());
             break;
-        }
-        default: {
+        default:
             break;
-        }
     }
 }
 
@@ -157,35 +184,15 @@ bool OnRemoteRequestStructuredFuzzTest(const uint8_t *data, size_t size)
         return false;
     }
     FuzzedDataProvider fdp(data, size);
-    auto codes = std::vector<ISensorServiceIpcCode> {
-        ISensorServiceIpcCode::COMMAND_ENABLE_SENSOR,
-        ISensorServiceIpcCode::COMMAND_DISABLE_SENSOR,
-        ISensorServiceIpcCode::COMMAND_GET_SENSOR_LIST,
-        ISensorServiceIpcCode::COMMAND_GET_SENSOR_LIST_BY_DEVICE,
-        ISensorServiceIpcCode::COMMAND_TRANSFER_DATA_CHANNEL,
-        ISensorServiceIpcCode::COMMAND_DESTROY_SENSOR_CHANNEL,
-        ISensorServiceIpcCode::COMMAND_SUSPEND_SENSORS,
-        ISensorServiceIpcCode::COMMAND_RESUME_SENSORS,
-        ISensorServiceIpcCode::COMMAND_GET_ACTIVE_INFO_LIST,
-        ISensorServiceIpcCode::COMMAND_CREATE_SOCKET_CHANNEL,
-        ISensorServiceIpcCode::COMMAND_DESTROY_SOCKET_CHANNEL,
-        ISensorServiceIpcCode::COMMAND_ENABLE_ACTIVE_INFO_C_B,
-        ISensorServiceIpcCode::COMMAND_DISABLE_ACTIVE_INFO_C_B,
-        ISensorServiceIpcCode::COMMAND_RESET_SENSORS,
-        ISensorServiceIpcCode::COMMAND_SET_DEVICE_STATUS,
-        ISensorServiceIpcCode::COMMAND_TRANSFER_CLIENT_REMOTE_OBJECT,
-        ISensorServiceIpcCode::COMMAND_DESTROY_CLIENT_REMOTE_OBJECT,
-    };
-
-    size_t callCount = fdp.ConsumeIntegralInRange<size_t>(1, MAX_CALLS_PER_INPUT);
-    for (size_t i = 0; i < callCount; i++) {
-        size_t idx = fdp.ConsumeIntegralInRange<size_t>(0, codes.size() - 1);
-        ISensorServiceIpcCode code = codes[idx];
+    size_t callCount = fdp.ConsumeIntegralInRange<size_t>(MIN_CALLS_PER_INPUT, MAX_CALLS_PER_INPUT);
+    for (size_t i = LOOP_START_INDEX; i < callCount; i++) {
+        size_t idx = fdp.ConsumeIntegralInRange<size_t>(MIN_IPC_CODE_INDEX, IPC_CODES.size() - INDEX_OFFSET);
+        ISensorServiceIpcCode code = IPC_CODES[idx];
 
         MessageParcel datas;
         datas.WriteInterfaceToken(SENSOR_INTERFACE_TOKEN);
         FillParcelByCode(code, datas, fdp);
-        datas.RewindRead(0);
+        datas.RewindRead(REWIND_READ_POS);
 
         MessageParcel reply;
         MessageOption option;
@@ -199,8 +206,8 @@ bool OnRemoteRequestStructuredFuzzTest(const uint8_t *data, size_t size)
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     if (data == nullptr || size < OHOS::Sensors::DATA_MIN_SIZE) {
-        return 0;
+        return OHOS::Sensors::FUZZ_SUCCESS;
     }
     OHOS::Sensors::OnRemoteRequestStructuredFuzzTest(data, size);
-    return 0;
+    return OHOS::Sensors::FUZZ_SUCCESS;
 }

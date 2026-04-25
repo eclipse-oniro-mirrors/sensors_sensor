@@ -97,7 +97,8 @@
         "//base/sensors/sensor/test/fuzztest/services:fuzztest",
         "//base/sensors/sensor/test/unittest/coverage:unittest",
         "//base/sensors/sensor/test/fuzztest/sensor_fuzzer:fuzztest",
-        "//base/sensors/sensor/test/fuzztest/sensoronremoterequeststructured_fuzzer:fuzztest"
+        "//base/sensors/sensor/test/fuzztest/sensoronremoterequeststructured_fuzzer:fuzztest",
+        "//base/sensors/sensor/test/fuzztest/sensorparcel_fuzzer:fuzztest"
       ]
     }
   }

@@ -242,5 +242,74 @@ group("unittest") {
     ":SensorServiceTest",
     ":SensorShakeControlManagerTest",
     ":SensorDataBlockPolicyTest",
+    ":HdiConnectionTest",
+    ":SensorIpcTest",
+  ]
+}
+
+ohos_unittest("HdiConnectionTest") {
+  module_out_path = "sensor/sensor/coverage"
+  sources = ["$SUBSYSTEM_DIR/test/unittest/coverage/hdi_connection_test.cpp"]
+  defines = sensor_default_defines
+  include_dirs = [
+    "${target_gen_dir}",
+    "$SUBSYSTEM_DIR/frameworks/native/include",
+    "$SUBSYSTEM_DIR/interfaces/inner_api",
+    "$SUBSYSTEM_DIR/services/hdi_connection/interface/include",
+    "$SUBSYSTEM_DIR/services/hdi_connection/adapter/include",
+    "$SUBSYSTEM_DIR/services/hdi_connection/hardware/include",
+    "$SUBSYSTEM_DIR/services/include",
+    "$SUBSYSTEM_DIR/utils/common/include",
+    "$SUBSYSTEM_DIR/utils/ipc/include",
+  ]
+
+  cflags = [
+    "-Dprivate=public",
+    "-Dprotected=public",
+    "-g",
+    "-O0",
+    "-Wno-unused-variable",
+    "-fno-omit-frame-pointer",
+  ]
+
+  deps = [
+    "$SUBSYSTEM_DIR/services:libsensor_service_static",
+    "$SUBSYSTEM_DIR/utils/common:libsensor_utils",
+  ]
+
+  external_deps = [
+    "bounds_checking_function:libsec_shared",
+    "c_utils:utils",
+    "googletest:gmock",
+    "googletest:gtest_main",
+    "hilog:libhilog",
+    "ipc:ipc_single",
+  ]
+
+  if (hdf_drivers_interface_sensor) {
+    external_deps += [
+      "drivers_interface_sensor:libsensor_proxy_3.0",
+      "drivers_interface_sensor:libsensor_convert_proxy_1.0",
+    ]
+  }
+}
+
+ohos_unittest("SensorIpcTest") {
+  module_out_path = "sensor/sensor/coverage"
+  sources = ["$SUBSYSTEM_DIR/test/unittest/coverage/sensor_ipc_test.cpp"]
+  include_dirs = [
+    "$SUBSYSTEM_DIR/utils/common/include",
+    "$SUBSYSTEM_DIR/interfaces/inner_api",
+  ]
+
+  deps = [
+    "$SUBSYSTEM_DIR/utils/common:libsensor_utils",
+  ]
+
+  external_deps = [
+    "c_utils:utils",
+    "googletest:gtest_main",
+    "hilog:libhilog",
+    "ipc:ipc_single",
   ]
 }

@@ -39,13 +39,18 @@ constexpr int32_t LOADSA_TIMEOUT_MS = 10000;
 
 SensorServiceClient::~SensorServiceClient()
 {
+    // This destructor may run during process exit (atexit) while ProcessDeathObserver
+    // is handling the sensor service death notification on an IPC thread. Any
+    // synchronous IPC here would race with it on sensorServer_'s reference count
+    // (heap-use-after-free), so only local cleanup is allowed. The records kept by
+    // the service side are reclaimed by SensorService::ProcessDeathObserver when
+    // the client process dies.
     if (sensorServer_ != nullptr && serviceDeathObserver_ != nullptr) {
         auto remoteObject = sensorServer_->AsObject();
         if (remoteObject != nullptr) {
             remoteObject->RemoveDeathRecipient(serviceDeathObserver_);
         }
     }
-    DestroyClientRemoteObject();
     Disconnect();
 }
 
@@ -90,7 +95,7 @@ int32_t SensorServiceClient::InitServiceClient()
         SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
     CHKPR(systemAbilityManager, SENSOR_NATIVE_SAM_ERR);
     sensorServer_ = iface_cast<ISensorService>(systemAbilityManager->CheckSystemAbility(SENSOR_SERVICE_ABILITY_ID));
-    if (sensorServer_ == nullptr) {
+    if (sensorServer_ == nullptr || sensorServer_->AsObject() == nullptr || sensorServer_->AsObject()->IsObjectDead()) {
         if (!LoadSensorService()) {
             SEN_HILOGE("LoadSensorService failed");
 #ifdef HIVIEWDFX_HISYSEVENT_ENABLE
@@ -113,6 +118,7 @@ int32_t SensorServiceClient::InitServiceClient()
 bool SensorServiceClient::LoadSensorService()
 { // LCOV_EXCL_START
     SEN_HILOGI("LoadSensorService in");
+    sensorServer_ = nullptr;
     sptr<ISystemAbilityManager> samgr = SystemAbilityManagerClient::GetInstance().GetSystemAbilityManager();
     if (samgr == nullptr) {
         SEN_HILOGE("samgr is nullptr");
@@ -239,7 +245,7 @@ int32_t SensorServiceClient::GetSensorListByDevice(int32_t deviceId, std::vector
         }
     }
     if (singleDevSensors.empty()) {
-        singleDevSensors = GetSensorListByDevice(deviceId);
+        singleDevSensors = GetSensorListByDeviceLocked(deviceId);
         if (singleDevSensors.empty()) {
             SEN_HILOGW("singleDevSensors is empty");
         }
@@ -250,7 +256,17 @@ int32_t SensorServiceClient::GetSensorListByDevice(int32_t deviceId, std::vector
 std::vector<Sensor> SensorServiceClient::GetSensorListByDevice(int32_t deviceId)
 {
     CALL_LOG_ENTER;
+    std::lock_guard<std::mutex> clientLock(clientMutex_);
+    return GetSensorListByDeviceLocked(deviceId);
+}
+
+std::vector<Sensor> SensorServiceClient::GetSensorListByDeviceLocked(int32_t deviceId)
+{
     std::vector<Sensor> singleDevSensors;
+    if (sensorServer_ == nullptr) {
+        SEN_HILOGE("sensorServer_ is nullptr");
+        return {};
+    }
     int32_t ret = sensorServer_->GetSensorListByDevice(deviceId, singleDevSensors);
     if (ret != ERR_OK) {
         SEN_HILOGE("GetSensorListByDevice failed, ret:%{public}d", ret);
@@ -671,12 +687,14 @@ int32_t SensorServiceClient::Unregister(SensorActiveInfoCB callback)
         SEN_HILOGE("InitServiceClient failed, ret:%{public}d", ret);
         return ret;
     }
-    std::lock_guard<std::mutex> clientLock(clientMutex_);
-    CHKPR(sensorServer_, ERROR);
+    {
+        std::lock_guard<std::mutex> clientLock(clientMutex_);
+        CHKPR(sensorServer_, ERROR);
 #ifdef HIVIEWDFX_HITRACE_ENABLE
-    StartTrace(HITRACE_TAG_SENSORS, "DisableActiveInfoCB");
+        StartTrace(HITRACE_TAG_SENSORS, "DisableActiveInfoCB");
 #endif // HIVIEWDFX_HITRACE_ENABLE
-    ret = sensorServer_->DisableActiveInfoCB();
+        ret = sensorServer_->DisableActiveInfoCB();
+    }
     WriteHiSysIPCEvent(ISensorServiceIpcCode::COMMAND_DISABLE_ACTIVE_INFO_C_B, ret);
 #ifdef HIVIEWDFX_HITRACE_ENABLE
     FinishTrace(HITRACE_TAG_SENSORS);
@@ -689,6 +707,8 @@ int32_t SensorServiceClient::Unregister(SensorActiveInfoCB callback)
 #ifdef HIVIEWDFX_HITRACE_ENABLE
     StartTrace(HITRACE_TAG_SENSORS, "DestroySocketChannel");
 #endif // HIVIEWDFX_HITRACE_ENABLE
+    std::lock_guard<std::mutex> clientLock(clientMutex_);
+    CHKPR(sensorServer_, ERROR);
     CHKPR(sensorClientStub_, INVALID_POINTER);
     auto remoteObject = sensorClientStub_->AsObject();
     CHKPR(remoteObject, INVALID_POINTER);
@@ -812,6 +832,7 @@ int32_t SensorServiceClient::CreateSocketChannel()
 #endif // HIVIEWDFX_HITRACE_ENABLE
     {
         std::lock_guard<std::mutex> clientLock(clientMutex_);
+        CHKPR(sensorServer_, ERROR);
         ret = sensorServer_->EnableActiveInfoCB();
     }
     WriteHiSysIPCEvent(ISensorServiceIpcCode::COMMAND_ENABLE_ACTIVE_INFO_C_B, ret);
@@ -886,5 +907,37 @@ bool SensorServiceClient::EraseCacheSensorList(const SensorPlugData &info)
     SEN_HILOGD("sensorList_ cannot find the sensor");
     return true;
 } // LCOV_EXCL_STOP
+
+int32_t SensorServiceClient::BlockSensorDataByPid(int32_t targetPid, const std::vector<int32_t> &sensorTypes)
+{
+    CALL_LOG_ENTER;
+    int32_t ret = InitServiceClient();
+    if (ret != ERR_OK) {
+        SEN_HILOGE("InitServiceClient failed, ret:%{public}d", ret);
+        return ret;
+    }
+    std::lock_guard<std::mutex> clientLock(clientMutex_);
+    CHKPR(sensorServer_, ERROR);
+    StartTrace(HITRACE_TAG_SENSORS, "BlockSensorDataByPid");
+    ret = sensorServer_->BlockSensorDataByPid(targetPid, sensorTypes);
+    FinishTrace(HITRACE_TAG_SENSORS);
+    return ret;
+}
+
+int32_t SensorServiceClient::UnblockSensorDataByClient(int32_t targetPid)
+{
+    CALL_LOG_ENTER;
+    int32_t ret = InitServiceClient();
+    if (ret != ERR_OK) {
+        SEN_HILOGE("InitServiceClient failed, ret:%{public}d", ret);
+        return ret;
+    }
+    std::lock_guard<std::mutex> clientLock(clientMutex_);
+    CHKPR(sensorServer_, ERROR);
+    StartTrace(HITRACE_TAG_SENSORS, "UnblockSensorDataByClient");
+    ret = sensorServer_->UnblockSensorDataByClient(targetPid);
+    FinishTrace(HITRACE_TAG_SENSORS);
+    return ret;
+}
 } // namespace Sensors
 } // namespace OHOS

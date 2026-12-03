@@ -21,6 +21,7 @@ ohos_shared_library("libsensor_service") {
     "src/flush_info_record.cpp",
     "src/sensor_common_event_subscriber.cpp",
     "src/sensor_data_manager.cpp",
+    "src/sensor_data_block_policy.cpp",
     "src/sensor_dump.cpp",
     "src/sensor_manager.cpp",
     "src/sensor_observer.cpp",
@@ -61,6 +62,8 @@ ohos_shared_library("libsensor_service") {
 
   defines = sensor_default_defines
 
+  version_script = "libsensor_service.map"
+
   deps = [
     "$SUBSYSTEM_DIR/frameworks/native:sensor_service_stub",
     "$SUBSYSTEM_DIR/utils/common:libsensor_utils",
@@ -68,8 +71,11 @@ ohos_shared_library("libsensor_service") {
   ]
 
   external_deps = [
+    "ability_base:want",
+    "ability_runtime:dataobs_manager",
     "access_token:libaccesstoken_sdk",
     "access_token:libtokenid_sdk",
+    "bounds_checking_function:libsec_shared",
     "c_utils:utils",
     "common_event_service:cesfwk_innerkits",
     "data_share:datashare_consumer",
@@ -147,6 +153,7 @@ ohos_static_library("libsensor_service_static") {
     "src/flush_info_record.cpp",
     "src/sensor_common_event_subscriber.cpp",
     "src/sensor_data_manager.cpp",
+    "src/sensor_data_block_policy.cpp",
     "src/sensor_dump.cpp",
     "src/sensor_manager.cpp",
     "src/sensor_observer.cpp",
@@ -194,8 +201,11 @@ ohos_static_library("libsensor_service_static") {
   ]
 
   external_deps = [
+    "ability_base:want",
+    "ability_runtime:dataobs_manager",
     "access_token:libaccesstoken_sdk",
     "access_token:libtokenid_sdk",
+    "bounds_checking_function:libsec_shared",
     "c_utils:utils",
     "common_event_service:cesfwk_innerkits",
     "data_share:datashare_consumer",

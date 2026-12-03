@@ -37,15 +37,19 @@ ohos_shared_library("libsensor") {
     cfi_cross_dso = true
     debug = false
   }
+  version_script = "libsensor.map"
   deps = [ "$SUBSYSTEM_DIR/frameworks/native:sensor_interface_native" ]
   external_deps = [
+    "bounds_checking_function:libsec_shared",
     "bundle_framework:appexecfwk_base",
     "bundle_framework:appexecfwk_core",
     "c_utils:utils",
     "hiview:libxpower_event_js",
     "hilog:libhilog",
     "ipc:ipc_single",
+    "libuv:uv",
     "napi:ace_napi",
+    "node:node_header_notice",
   ]
   relative_install_dir = "module"
   part_name = "sensor"

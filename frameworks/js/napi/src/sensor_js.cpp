@@ -137,18 +137,25 @@ static void EmitSubscribeCallback(SensorEvent *event)
 static void EmitOnCallback(SensorEvent *event)
 {
     CHKPV(event);
-    if (!CheckSubscribe({event->deviceId, event->sensorTypeId, event->sensorId, event->location})) {
-        return;
-    }
-    std::lock_guard<std::mutex> onCallbackLock(g_onMutex);
     std::shared_ptr<CallbackSensorData> cb = std::make_shared<CallbackSensorData>();
     if (!CopySensorData(event, cb)) {
         SEN_HILOGE("Copy sensor data failed");
         return;
     }
-    auto onCallbackInfos = g_onCallbackInfos[{event->deviceId, event->sensorTypeId, event->sensorId, event->location}];
+    std::vector<sptr<AsyncCallbackInfo>> onCallbackInfos;
+    {
+        std::lock_guard<std::mutex> onCallbackLock(g_onMutex);
+        auto iter = g_onCallbackInfos.find({event->deviceId, event->sensorTypeId, event->sensorId, event->location});
+        if (iter == g_onCallbackInfos.end()) {
+            return;
+        }
+        onCallbackInfos = iter->second;
+    }
+    // Move each snapshot reference into EmitUvEventLoop: its parameter destruction happens after
+    // the queued-task reference is taken, so the data thread never performs the final release and
+    // ~AsyncCallbackInfo (which deletes napi references on its own env's JS thread) cannot run here.
     for (auto &onCallbackInfo : onCallbackInfos) {
-        EmitUvEventLoop(onCallbackInfo, cb);
+        EmitUvEventLoop(std::move(onCallbackInfo), cb);
     }
 }
 
@@ -252,10 +259,16 @@ void CleanCallbackInfo(napi_env env, std::map<SensorDescription, std::vector<spt
 {
     for (auto &event : callbackInfo) {
         auto &vecCallbackInfo = event.second;
-        // Automatically call the destructor of the AsyncCallbackInfo
+        // Automatically call the destructor of the AsyncCallbackInfo.
+        // Mark the removed entries first: their owner env is going away, so tasks
+        // still queued in the uv loop must bail out before touching any napi API.
         vecCallbackInfo.erase(std::remove_if(vecCallbackInfo.begin(), vecCallbackInfo.end(),
             [&env](const sptr<AsyncCallbackInfo> &myCallbackInfo) {
-                return env == myCallbackInfo->env;
+                if (env != myCallbackInfo->env) {
+                    return false;
+                }
+                myCallbackInfo->isEnvInvalid_.store(true);
+                return true;
             }), vecCallbackInfo.end());
     }
 }
@@ -278,12 +291,26 @@ void CleanSubscribeCallbackInfo(napi_env env)
     CleanCallbackInfo(env, g_subscribeCallbacks);
 }
 
+void CleanPlugCallbackInfo(napi_env env)
+{
+    std::lock_guard<std::mutex> plugCallbackLock(g_plugMutex);
+    g_plugCallbackInfo.erase(std::remove_if(g_plugCallbackInfo.begin(), g_plugCallbackInfo.end(),
+        [&env](const sptr<AsyncCallbackInfo> &myCallbackInfo) {
+            if (env != myCallbackInfo->env) {
+                return false;
+            }
+            myCallbackInfo->isEnvInvalid_.store(true);
+            return true;
+        }), g_plugCallbackInfo.end());
+}
+
 void CleanUp(void *data)
 {
     auto env = *(reinterpret_cast<napi_env*>(data));
     CleanOnCallbackInfo(env);
     CleanOnceCallbackInfo(env);
     CleanSubscribeCallbackInfo(env);
+    CleanPlugCallbackInfo(env);
     delete reinterpret_cast<napi_env*>(data);
     data = nullptr;
 }
@@ -647,7 +674,11 @@ static int32_t RemoveAllPlugCallback(napi_env env)
     CALL_LOG_ENTER;
     std::lock_guard<std::mutex> plugCallbackLock(g_plugMutex);
     for (auto iter = g_plugCallbackInfo.begin(); iter != g_plugCallbackInfo.end();) {
-        CHKPC(*iter);
+        if (*iter == nullptr) {
+            SEN_HILOGW("callback is null, skip then continue");
+            iter = g_plugCallbackInfo.erase(iter);
+            continue;
+        }
         if ((*iter)->env != env) {
             ++iter;
             continue;
@@ -666,13 +697,19 @@ static int32_t RemovePlugCallback(napi_env env, napi_value callback)
     CALL_LOG_ENTER;
     std::lock_guard<std::mutex> plugCallbackLock(g_plugMutex);
     for (auto iter = g_plugCallbackInfo.begin(); iter != g_plugCallbackInfo.end();) {
-        CHKPC(*iter);
+        if (*iter == nullptr) {
+            SEN_HILOGW("callback is null, skip then continue");
+            ++iter;
+            continue;
+        }
         if ((*iter)->env != env) {
+            ++iter;
             continue;
         }
         napi_value sensorCallback = nullptr;
         if (napi_get_reference_value(env, (*iter)->callback[0], &sensorCallback) != napi_ok) {
             SEN_HILOGE("napi_get_reference_value fail");
+            ++iter;
             continue;
         }
         if (IsSameValue(env, callback, sensorCallback)) {
@@ -725,10 +762,15 @@ static napi_value OffPlugSensor(napi_env env, size_t argc, const napi_value type
 static int32_t RemoveAllCallback(napi_env env, SensorDescription sensorDesc)
 {
     CALL_LOG_ENTER;
+    SEN_HILOGI("SubEvent op=off_all kit=Sensor Service Kit event=%{public}d", sensorDesc.sensorType);
     std::lock_guard<std::mutex> onCallbackLock(g_onMutex);
     std::vector<sptr<AsyncCallbackInfo>> callbackInfos = g_onCallbackInfos[sensorDesc];
     for (auto iter = callbackInfos.begin(); iter != callbackInfos.end();) {
-        CHKPC(*iter);
+        if (*iter == nullptr) {
+            SEN_HILOGW("callback is null, skip then continue");
+            iter = callbackInfos.erase(iter);
+            continue;
+        }
         if ((*iter)->env != env) {
             ++iter;
             continue;
@@ -750,13 +792,19 @@ static int32_t RemoveCallback(napi_env env, SensorDescription sensorDesc, napi_v
     std::lock_guard<std::mutex> onCallbackLock(g_onMutex);
     std::vector<sptr<AsyncCallbackInfo>> callbackInfos = g_onCallbackInfos[sensorDesc];
     for (auto iter = callbackInfos.begin(); iter != callbackInfos.end();) {
-        CHKPC(*iter);
+        if (*iter == nullptr) {
+            SEN_HILOGW("callback is null, skip then continue");
+            ++iter;
+            continue;
+        }
         if ((*iter)->env != env) {
+            ++iter;
             continue;
         }
         napi_value sensorCallback = nullptr;
         if (napi_get_reference_value(env, (*iter)->callback[0], &sensorCallback) != napi_ok) {
             SEN_HILOGE("napi_get_reference_value fail");
+            ++iter;
             continue;
         }
         if (IsSameValue(env, callback, sensorCallback)) {
@@ -1562,6 +1610,20 @@ static void FilteringSensorList(SensorInfo *sensorInfos, vector<SensorInfo> &cal
     return;
 }
 
+static void ConvertSensorInfoVecToArray(napi_env env, const vector<SensorInfo> &sensorInfoVec, napi_value result)
+{
+    for (uint32_t i = 0; i < sensorInfoVec.size(); ++i) {
+        napi_value value = nullptr;
+        if (!ConvertToSensorInfo(env, sensorInfoVec[i], value)) {
+            SEN_HILOGE("Convert sensor info fail");
+            return;
+        }
+        if (napi_set_element(env, result, i, value) != napi_ok) {
+            SEN_HILOGE("napi_set_element fail");
+        }
+    }
+}
+
 static napi_value GetSensorListByDeviceSync(napi_env env, napi_callback_info info)
 {
     CALL_LOG_ENTER;
@@ -1595,16 +1657,9 @@ static napi_value GetSensorListByDeviceSync(napi_env env, napi_callback_info inf
     }
     vector<SensorInfo> sensorInfoVec;
     FilteringSensorList(sensorInfos, sensorInfoVec, count);
-    for (uint32_t i = 0; i < sensorInfoVec.size(); ++i) {
-        napi_value value = nullptr;
-        if (!ConvertToSensorInfo(env, sensorInfoVec[i], value)) {
-            SEN_HILOGE("Convert sensor info fail");
-            return result;
-        }
-        if (napi_set_element(env, result, i, value) != napi_ok) {
-            SEN_HILOGE("napi_set_element fail");
-        }
-    }
+    free(sensorInfos);
+    sensorInfos = nullptr;
+    ConvertSensorInfoVecToArray(env, sensorInfoVec, result);
     return result;
 }
 
@@ -1663,16 +1718,9 @@ static napi_value GetSingleSensorByDeviceSync(napi_env env, napi_callback_info i
     }
     vector<SensorInfo> sensorInfoVec;
     FilteringSingleSensorList(sensorInfos, sensorInfoVec, count, sensorTypeId);
-    for (uint32_t i = 0; i < sensorInfoVec.size(); ++i) {
-        napi_value value = nullptr;
-        if (!ConvertToSensorInfo(env, sensorInfoVec[i], value)) {
-            SEN_HILOGE("Convert sensor info fail");
-            return result;
-        }
-        if (napi_set_element(env, result, i, value) != napi_ok) {
-            SEN_HILOGE("napi_set_element fail");
-        }
-    }
+    free(sensorInfos);
+    sensorInfos = nullptr;
+    ConvertSensorInfoVecToArray(env, sensorInfoVec, result);
     return result;
 }
 
@@ -1760,7 +1808,11 @@ static bool RemoveSubscribeCallback(napi_env env, SensorDescription sensorDesc)
     std::lock_guard<std::mutex> subscribeCallbackLock(g_mutex);
     std::vector<sptr<AsyncCallbackInfo>> callbackInfos = g_subscribeCallbacks[sensorDesc];
     for (auto iter = callbackInfos.begin(); iter != callbackInfos.end();) {
-        CHKPC(*iter);
+        if (*iter == nullptr) {
+            SEN_HILOGW("callback is null, skip then continue");
+            iter = callbackInfos.erase(iter);
+            continue;
+        }
         if ((*iter)->env != env) {
             ++iter;
             continue;

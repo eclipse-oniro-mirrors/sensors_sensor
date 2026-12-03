@@ -36,6 +36,7 @@
 #include "security_privacy_manager_plugin.h"
 #include "sensor_shake_control_manager.h"
 #include "sensor_data_manager.h"
+#include "sensor_data_block_policy.h"
 #include "sensor_dump.h"
 #include "sensor_utils.h"
 #include "system_ability_definition.h"
@@ -69,7 +70,6 @@ const std::set<int32_t> g_needLoadMotionLibType = {
 };
 } // namespace
 
-std::atomic_bool SensorService::isAccessTokenServiceActive_ = false;
 std::atomic_bool SensorService::isMemoryMgrServiceActive_ = false;
 std::atomic_bool SensorService::isCritical_ = false;
 std::atomic_bool SensorService::isDataShareReady_ = false;
@@ -87,7 +87,6 @@ SensorService::SensorService()
 SensorService::~SensorService()
 {
     UnloadMotionSensor();
-    UnloadMotionSensorRevision();
     UnloadSecurityPrivacyServer();
 }
 
@@ -195,7 +194,7 @@ void SensorService::OnAddSystemAbility(int32_t systemAbilityId, const std::strin
 #endif // MEMMGR_ENABLE
 #ifdef ACCESS_TOKEN_ENABLE
     if (systemAbilityId == ACCESS_TOKEN_MANAGER_SERVICE_ID) {
-        isAccessTokenServiceActive_ = true;
+        sensorManager_.SetAccessTokenServiceActive(true);
     }
 #endif // ACCESS_TOKEN_ENABLE
     if (systemAbilityId == DISPLAY_MANAGER_SERVICE_SA_ID) {
@@ -205,9 +204,8 @@ void SensorService::OnAddSystemAbility(int32_t systemAbilityId, const std::strin
     if (!IsCameraCorrectionEnable()) {
         LoadMotionTransform(systemAbilityId);
     } else {
-        if (GetDeviceType() == SINGLE_DISPLAY_THREE_FOLD) {
-            MotionSensorRevision();
-        } else if (GetDeviceType() == SINGLE_DISPLAY_HP_FOLD || GetDeviceType() == SINGLE_DISPLAY_LAP_FOLD) {
+        if (GetDeviceType() == SINGLE_DISPLAY_THREE_FOLD || GetDeviceType() == SINGLE_DISPLAY_HP_FOLD ||
+            GetDeviceType() == SINGLE_DISPLAY_LAP_FOLD) {
 #ifdef HDF_DRIVERS_INTERFACE_SENSOR
             sensorHdiConnection_.ConnectSensorTransformHdi();
 #endif // HDF_DRIVERS_INTERFACE_SENSOR
@@ -322,22 +320,12 @@ void SensorService::LoadMotionTransform(int32_t systemAbilityId)
 #endif // MSDP_MOTION_ENABLE
 } // LCOV_EXCL_STOP
 
-void SensorService::MotionSensorRevision()
-{ // LCOV_EXCL_START
-    SEN_HILOGI("MotionSensorRevision in");
-#ifdef MSDP_MOTION_ENABLE
-    if (!LoadMotionSensorRevision()) {
-        SEN_HILOGI("LoadMotionSensorRevision fail");
-    }
-#endif // MSDP_MOTION_ENABLE
-} // LCOV_EXCL_STOP
-
 void SensorService::OnRemoveSystemAbility(int32_t systemAbilityId, const std::string &deviceId)
 { // LCOV_EXCL_START
     SEN_HILOGI("OnRemoveSystemAbility systemAbilityId:%{public}d", systemAbilityId);
 #ifdef ACCESS_TOKEN_ENABLE
     if (systemAbilityId == ACCESS_TOKEN_MANAGER_SERVICE_ID) {
-        isAccessTokenServiceActive_ = false;
+        sensorManager_.SetAccessTokenServiceActive(false);
     }
 #endif // ACCESS_TOKEN_ENABLE
 #ifdef MEMMGR_ENABLE
@@ -476,34 +464,6 @@ void SensorService::OnStop()
     Memory::MemMgrClient::GetInstance().NotifyProcessStatus(getpid(), PROCESS_TYPE_SA, PROCESS_STATUS_DIED,
         SENSOR_SERVICE_ABILITY_ID);
 #endif // MEMMGR_ENABLE
-}
-
-void SensorService::ReportSensorSysEvent(int32_t sensorType, bool enable, int32_t pid, int64_t samplingPeriodNs,
-    int64_t maxReportDelayNs)
-{
-    std::string packageName("");
-    AccessTokenID tokenId = clientInfo_.GetTokenIdByPid(pid);
-    sensorManager_.GetPackageName(tokenId, packageName, isAccessTokenServiceActive_);
-#ifdef HIVIEWDFX_HISYSEVENT_ENABLE
-    const int logLevel = 4;
-    int32_t uid = clientInfo_.GetUidByPid(pid);
-#endif // HIVIEWDFX_HISYSEVENT_ENABLE
-    if (enable) {
-#ifdef HIVIEWDFX_HISYSEVENT_ENABLE
-        HiSysEventWrite(HiSysEvent::Domain::SENSOR, "ENABLE_SENSOR", HiSysEvent::EventType::STATISTIC,
-            "LEVEL", logLevel, "PKG_NAME", packageName, "TYPE", sensorType, "UID", uid, "PID", pid);
-#endif // HIVIEWDFX_HISYSEVENT_ENABLE
-        SEN_HILOGI("PackageName:%{public}s open the sensor, sensorType:%{public}d, pid:%{public}d, "
-            "samplingPeriodNs:%{public}" PRId64 ", samplingPeriodNs:%{public}" PRId64, packageName.c_str(),
-            sensorType, pid, samplingPeriodNs, maxReportDelayNs);
-    } else {
-#ifdef HIVIEWDFX_HISYSEVENT_ENABLE
-        HiSysEventWrite(HiSysEvent::Domain::SENSOR, "DISABLE_SENSOR", HiSysEvent::EventType::STATISTIC,
-            "LEVEL", logLevel, "TYPE", sensorType, "PKG_NAME", packageName, "UID", uid, "PID", pid);
-#endif // HIVIEWDFX_HISYSEVENT_ENABLE
-        SEN_HILOGI("PackageName:%{public}s close the sensor, sensorType:%{public}d, pid:%{public}d",
-            packageName.c_str(), sensorType, pid);
-    }
 }
 
 void SensorService::ReportOnChangeData(const SensorDescription &sensorDesc)
@@ -667,7 +627,7 @@ ErrCode SensorService::EnableSensor(const SensorDescriptionIPC &SensorDescriptio
     if ((!g_isRegister) && (RegisterPermCallback(sensorDesc.sensorType))) {
         g_isRegister = true;
     }
-    ReportSensorSysEvent(sensorDesc.sensorType, true, pid, samplingPeriodNs, maxReportDelayNs);
+    sensorManager_.ReportSensorSysEvent(sensorDesc.sensorType, true, pid, samplingPeriodNs, maxReportDelayNs);
     if (isReportActiveInfo_) {
         ReportActiveInfo(sensorDesc, pid);
     }
@@ -685,7 +645,7 @@ void SensorService::NotifyAppSubscribeSensor(int32_t sensorTypeId)
     int32_t userId = SENSOR_SHAKE_CONTROL_MGR->GetCurrentUserId();
     AccessTokenID tokenId = GetCallingTokenID();
     std::string packageName("");
-    sensorManager_.GetPackageName(tokenId, packageName, isAccessTokenServiceActive_);
+    sensorManager_.GetPackageName(tokenId, packageName);
     AppPolicyEventExt appPolicyEventExt;
     appPolicyEventExt.objectId = std::to_string(tokenId);
     appPolicyEventExt.objectType = ObjectType::ACCESS_TOKEN_ID;
@@ -717,7 +677,7 @@ ErrCode SensorService::SensorReportEvent(const SensorDescription &sensorDesc, in
         return ret;
     }
     // LCOV_EXCL_START
-    ReportSensorSysEvent(sensorDesc.sensorType, true, pid, samplingPeriodNs, maxReportDelayNs);
+    sensorManager_.ReportSensorSysEvent(sensorDesc.sensorType, true, pid, samplingPeriodNs, maxReportDelayNs);
     if (ret != ERR_OK) {
         SEN_HILOGE("ret:%{public}d", ret);
     }
@@ -743,8 +703,9 @@ ErrCode SensorService::DisableSensor(const SensorDescription &sensorDesc, int32_
         SEN_HILOGE("pid is invalid, pid:%{public}d", pid);
         return CLIENT_PID_INVALID_ERR;
     }
-    ReportSensorSysEvent(sensorDesc.sensorType, false, pid);
+    sensorManager_.ReportSensorSysEvent(sensorDesc.sensorType, false, pid);
     std::lock_guard<std::mutex> serviceLock(serviceLock_);
+    POWER_POLICY.DeleteDisablePidSensorInfo(sensorDesc, pid);
     if (sensorManager_.IsOtherClientUsingSensor(sensorDesc, pid)) {
         SEN_HILOGW("Other client is using this sensor now, can't disable");
         return ERR_OK;
@@ -927,6 +888,10 @@ ErrCode SensorService::TransferDataChannel(int32_t sendFd, const sptr<IRemoteObj
     auto pid = GetCallingPid();
     auto uid = GetCallingUid();
     auto callerToken = GetCallingTokenID();
+    std::string packageName("");
+    sensorManager_.GetPackageName(callerToken, packageName);
+    SEN_HILOGI("Calling packageName:%{public}s", packageName.c_str());
+    std::lock_guard<std::mutex> serviceLock(serviceLock_);
     if (!clientInfo_.UpdateAppThreadInfo(pid, uid, callerToken)) { // LCOV_EXCL_START
         SEN_HILOGE("UpdateUid is failed");
         return UPDATE_UID_ERR;
@@ -936,9 +901,6 @@ ErrCode SensorService::TransferDataChannel(int32_t sendFd, const sptr<IRemoteObj
         return UPDATE_SENSOR_CHANNEL_ERR;
     } // LCOV_EXCL_STOP
     sensorBasicDataChannel->SetSensorStatus(true);
-    std::string packageName("");
-    sensorManager_.GetPackageName(callerToken, packageName, isAccessTokenServiceActive_);
-    SEN_HILOGI("Calling packageName:%{public}s", packageName.c_str());
     sensorBasicDataChannel->SetPackageName(packageName);
     sensorBasicDataChannel->SetUserId(SENSOR_SHAKE_CONTROL_MGR->GetCurrentUserId());
     sensorBasicDataChannel->SetAccessTokenId(std::to_string(callerToken));
@@ -961,7 +923,9 @@ ErrCode SensorService::DestroySensorChannel(const sptr<IRemoteObject> &sensorCli
         return DESTROY_SENSOR_CHANNEL_ERR;
     } // LCOV_EXCL_STOP
     clientInfo_.DestroyCmd(GetCallingUid());
-    UnregisterClientDeathRecipient(sensorClient);
+    // The death recipient is intentionally kept: its lifetime now equals the client
+    // process lifetime, so SensorService::ProcessDeathObserver still runs when the
+    // client process dies and reclaims every record kept for it (e.g. sensorClients_).
     return ERR_OK;
 }
 
@@ -973,9 +937,15 @@ void SensorService::ProcessDeathObserver(const wptr<IRemoteObject> &object)
     int32_t pid = clientInfo_.FindClientPid(client);
     if (pid == INVALID_PID) { // LCOV_EXCL_START
         SEN_HILOGE("pid is invalid");
+        // The client may have transferred its remote object without creating a data
+        // channel; it is still in the sensorClients_ broadcast list, so clean it up.
+        clientInfo_.DestroySensorClient(client);
         return;
     } // LCOV_EXCL_STOP
     POWER_POLICY.DeleteDeathPidSensorInfo(pid);
+    // Clear all blocking policies issued by this client (when screen casting service dies)
+    auto &blockPolicy = SensorDataBlockPolicy::GetInstance();
+    blockPolicy.ClearBlockPolicyByClient(pid);
     SEN_HILOGI("pid is %{public}d", pid);
     std::vector<SensorDescription> activeSensors = clientInfo_.GetSensorIdByPid(pid);
     for (size_t i = 0; i < activeSensors.size(); ++i) { // LCOV_EXCL_START
@@ -988,6 +958,9 @@ void SensorService::ProcessDeathObserver(const wptr<IRemoteObject> &object)
     clientInfo_.DelActiveInfoCBPid(pid);
     clientInfo_.DestroySensorChannel(pid);
     clientInfo_.DestroyClientPid(client);
+    // The client stays in the sensorClients_ broadcast list for its whole process
+    // lifetime; remove it here as the last-resort cleanup.
+    clientInfo_.DestroySensorClient(client);
     clientInfo_.DestroyCmd(clientInfo_.GetUidByPid(pid));
 }
 
@@ -995,6 +968,12 @@ void SensorService::RegisterClientDeathRecipient(sptr<IRemoteObject> sensorClien
 {
     CALL_LOG_ENTER;
     CHKPV(sensorClient);
+    // Idempotent: the client may already be registered when it transferred its remote
+    // object first; AddDeathRecipient ignores duplicates, so skip directly.
+    if (clientInfo_.FindClientPid(sensorClient) != INVALID_PID) {
+        SEN_HILOGD("Client death recipient already registered, pid:%{public}d", pid);
+        return;
+    }
     std::lock_guard<std::mutex> clientDeathObserverLock(clientDeathObserverMutex_);
     if (clientDeathObserver_ == nullptr) {
         clientDeathObserver_ = new (std::nothrow) DeathRecipientTemplate(*const_cast<SensorService *>(this));
@@ -1002,24 +981,6 @@ void SensorService::RegisterClientDeathRecipient(sptr<IRemoteObject> sensorClien
     }
     sensorClient->AddDeathRecipient(clientDeathObserver_);
     clientInfo_.SaveClientPid(sensorClient, pid);
-}
-
-void SensorService::UnregisterClientDeathRecipient(sptr<IRemoteObject> sensorClient)
-{
-    CALL_LOG_ENTER;
-    CHKPV(sensorClient);
-    int32_t pid = clientInfo_.FindClientPid(sensorClient);
-    if (pid == INVALID_PID) {
-        SEN_HILOGE("Pid is invalid");
-        return;
-    }
-    if (!clientInfo_.CallingService(pid)) {
-        SEN_HILOGD("Can't unregister client death recipient"); // LCOV_EXCL_START
-        return;
-    } // LCOV_EXCL_STOP
-    std::lock_guard<std::mutex> clientDeathObserverLock(clientDeathObserverMutex_);
-    sensorClient->RemoveDeathRecipient(clientDeathObserver_);
-    clientInfo_.DestroyClientPid(sensorClient);
 }
 
 int32_t SensorService::Dump(int32_t fd, const std::vector<std::u16string> &args)
@@ -1138,7 +1099,8 @@ ErrCode SensorService::DestroySocketChannel(const sptr<IRemoteObject> &sensorCli
         return PERMISSION_DENIED;
     } // LCOV_EXCL_STOP
     DelSession(GetCallingPid());
-    UnregisterClientDeathRecipient(sensorClient);
+    // Keep the death recipient registered: it must stay alive for the whole client
+    // process lifetime so ProcessDeathObserver can clean up this client's records.
     return ERR_OK;
 }
 
@@ -1258,6 +1220,10 @@ ErrCode SensorService::SetDeviceStatus(uint32_t deviceStatus)
 ErrCode SensorService::TransferClientRemoteObject(const sptr<IRemoteObject> &sensorClient)
 {
     CALL_LOG_ENTER;
+    // Register the death recipient before saving the client: a client which only
+    // transferred its remote object without creating a data channel yet must also be
+    // removed from the sensorClients_ broadcast list when it dies.
+    RegisterClientDeathRecipient(sensorClient, GetCallingPid());
     clientInfo_.SaveSensorClient(sensorClient);
     return ERR_OK;
 }
@@ -1340,5 +1306,88 @@ void SensorService::SetCritical()
     }
 #endif // MEMMGR_ENABLE
 } // LCOV_EXCL_STOP
+
+ErrCode SensorService::BlockSensorDataByPid(int32_t targetPid, const std::vector<int32_t> &sensorTypes)
+{
+    CALL_LOG_ENTER;
+    // Permission check: must be system service + MANAGE_SENSOR permission
+    PermissionUtil &permissionUtil = PermissionUtil::GetInstance();
+    auto callerToken = IPCSkeleton::GetCallingTokenID();
+    if (!permissionUtil.IsNativeToken(callerToken) ||
+        permissionUtil.CheckManageSensorPermission(callerToken) != PERMISSION_GRANTED) {
+        SEN_HILOGE("Permission denied: not system service or no MANAGE_SENSOR permission");
+        return PERMISSION_DENIED;
+    }
+
+    if (!IsSystemServiceCalling()) {
+        SEN_HILOGE("Only system service can call this API");
+        return PERMISSION_DENIED;
+    }
+
+    if (targetPid <= 0) {
+        SEN_HILOGE("Invalid targetPid:%{public}d", targetPid);
+        return PARAMETER_ERROR;
+    }
+
+    if (sensorTypes.empty()) {
+        SEN_HILOGE("SensorTypes is empty");
+        return PARAMETER_ERROR;
+    }
+
+    // Get caller PID (screen casting service)
+    int32_t clientPid = IPCSkeleton::GetCallingPid();
+    if (clientPid <= 0) {
+        SEN_HILOGE("Invalid clientPid:%{public}d", clientPid);
+        return PARAMETER_ERROR;
+    }
+
+    // Call blocking policy management class
+    auto &blockPolicy = SensorDataBlockPolicy::GetInstance();
+    ErrCode ret = blockPolicy.BlockSensorDataByPid(targetPid, sensorTypes, clientPid);
+    if (ret != ERR_OK) {
+        SEN_HILOGE("BlockSensorDataByPid failed, targetPid:%{public}d, ret:%{public}d", targetPid, ret);
+        return ret;
+    }
+
+    SEN_HILOGI("BlockSensorDataByPid success, targetPid:%{public}d, clientPid:%{public}d, sensorCount:%{public}zu",
+               targetPid, clientPid, sensorTypes.size());
+    return ERR_OK;
+}
+
+ErrCode SensorService::UnblockSensorDataByClient(int32_t targetPid)
+{
+    CALL_LOG_ENTER;
+    // Permission check: must be system service + MANAGE_SENSOR permission
+    PermissionUtil &permissionUtil = PermissionUtil::GetInstance();
+    auto callerToken = IPCSkeleton::GetCallingTokenID();
+    if (!permissionUtil.IsNativeToken(callerToken) ||
+        permissionUtil.CheckManageSensorPermission(callerToken) != PERMISSION_GRANTED) {
+        SEN_HILOGE("Permission denied: not system service or no MANAGE_SENSOR permission");
+        return PERMISSION_DENIED;
+    }
+
+    if (!IsSystemServiceCalling()) {
+        SEN_HILOGE("Only system service can call this API");
+        return PERMISSION_DENIED;
+    }
+
+    // Get caller PID (screen casting service)
+    int32_t clientPid = IPCSkeleton::GetCallingPid();
+    if (clientPid <= 0) {
+        SEN_HILOGE("Invalid clientPid:%{public}d", clientPid);
+        return PARAMETER_ERROR;
+    }
+
+    // Call blocking policy management class
+    auto &blockPolicy = SensorDataBlockPolicy::GetInstance();
+    ErrCode ret = blockPolicy.UnblockSensorDataByClient(clientPid, targetPid);
+    if (ret != ERR_OK) {
+        SEN_HILOGE("UnblockSensorDataByClient failed, clientPid:%{public}d, ret:%{public}d", clientPid, ret);
+        return ret;
+    }
+
+    SEN_HILOGI("UnblockSensorDataByClient success, clientPid:%{public}d", clientPid);
+    return ERR_OK;
+}
 } // namespace Sensors
 } // namespace OHOS

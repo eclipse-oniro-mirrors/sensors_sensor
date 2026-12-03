@@ -74,9 +74,14 @@ bool HdiConnection::GetHdiInterface()
     if (g_sensorInterface != nullptr) {
         SEN_HILOGI("Connect v3_0 hdi success");
         g_eventCallback = new (std::nothrow) SensorEventCallback();
-        CHKPR(g_eventCallback, ERR_NO_INIT);
+        if (g_eventCallback == nullptr) {
+            return false;
+        }
         g_plugCallback = new (std::nothrow) SensorPlugCallback();
-        CHKPR(g_plugCallback, ERR_NO_INIT);
+        if (g_plugCallback == nullptr) {
+            g_eventCallback = nullptr;
+            return false;
+        }
         RegisterHdiDeathRecipient();
         if (!isRegisterDataCallBack_) {
             SensorXcollie registerXcollie("HdiConnection:GetHdiInterface:RegisterAsync", XCOLLIE_TIMEOUT_5S);
@@ -108,6 +113,11 @@ bool HdiConnection::GetHdiInterface()
         return true;
     }
     return false;
+}
+
+HdiConnection::~HdiConnection()
+{
+    UnregisterHdiDeathRecipient();
 }
 
 int32_t HdiConnection::ConnectHdi()
@@ -300,6 +310,7 @@ int32_t HdiConnection::RegisterDataReport(ReportDataCb cb, sptr<ReportDataCallba
     }
     std::lock_guard<std::mutex> sensorInterfaceLock(g_sensorInterfaceMutex);
     CHKPR(g_sensorInterface, ERR_NO_INIT);
+    CHKPR(g_eventCallback, ERR_NO_INIT);
     SensorXcollie sensorXcollie("HdiConnection:RegisterDataReport", XCOLLIE_TIMEOUT_5S);
     int32_t ret = g_sensorInterface->RegisterAsync(0, g_eventCallback);
     if (ret != 0) {
@@ -382,6 +393,7 @@ int32_t HdiConnection::RegSensorPlugCallback(DevicePlugCallback cb)
 
 DevicePlugCallback HdiConnection::GetSensorPlugCb()
 {
+    std::lock_guard<std::mutex> sensorInterfaceLock(g_sensorInterfaceMutex);
     if (reportPlugDataCb_ == nullptr) {
         SEN_HILOGE("reportPlugDataCb_ cannot be null");
     }
@@ -390,6 +402,7 @@ DevicePlugCallback HdiConnection::GetSensorPlugCb()
 
 ReportDataCb HdiConnection::GetReportDataCb()
 {
+    std::lock_guard<std::mutex> sensorInterfaceLock(g_sensorInterfaceMutex);
     if (reportDataCb_ == nullptr) {
         SEN_HILOGE("reportDataCb_ cannot be null");
     }
@@ -398,6 +411,7 @@ ReportDataCb HdiConnection::GetReportDataCb()
 
 sptr<ReportDataCallback> HdiConnection::GetReportDataCallback()
 {
+    std::lock_guard<std::mutex> sensorInterfaceLock(g_sensorInterfaceMutex);
     if (reportDataCallback_ == nullptr) {
         SEN_HILOGE("reportDataCallback_ cannot be null");
     }
@@ -486,7 +500,9 @@ void HdiConnection::ProcessDeathObserver(const wptr<IRemoteObject> &object)
 
 void HdiConnection::ReEnableSensor()
 {
+    std::lock_guard<std::mutex> sensorInterfaceLock(g_sensorInterfaceMutex);
     std::lock_guard<std::mutex> sensorInfoLock(g_sensorBasicInfoMutex);
+    CHKPV(g_sensorInterface);
     for (const auto &sensorInfo: g_sensorBasicInfoMap) {
         SensorBasicInfo info = sensorInfo.second;
         if (!info.GetSensorState()) {
@@ -528,6 +544,7 @@ void HdiConnection::Reconnect()
     }
     {
         std::lock_guard<std::mutex> sensorInterfaceLock(g_sensorInterfaceMutex);
+        CHKPV(g_sensorInterface);
         {
             SensorXcollie registerXcollie("HdiConnection:Reconnect:RegisterAsync", XCOLLIE_TIMEOUT_5S);
             ret = g_sensorInterface->RegisterAsync(DEFAULT_GROUP_ID, g_eventCallback);
@@ -551,7 +568,6 @@ void HdiConnection::Reconnect()
         SEN_HILOGE("Get sensor list fail");
         return;
     }
-    std::lock_guard<std::mutex> sensorInterfaceLock(g_sensorInterfaceMutex);
     ReEnableSensor();
 }
 

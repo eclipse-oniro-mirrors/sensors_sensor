@@ -34,6 +34,10 @@ constexpr int32_t DATA_LENGTH = 16;
 constexpr int32_t DEFAULT_DEVICE_ID = -1;
 constexpr int32_t DEFAULT_SENSOR_ID = 0;
 constexpr int32_t IS_LOCAL_DEVICE = 1;
+// Same WMM2020 base time as GeomagneticField; clamping timeMillis to this lower bound
+// avoids int64 subtraction underflow inside GeomagneticField with extreme input.
+constexpr int64_t WMM_BASE_TIME_MILLIS = 1580486400000;
+constexpr int64_t MIN_TIME_MILLIS = INT64_MIN + WMM_BASE_TIME_MILLIS;
 } // namespace
 
 CJSensorImpl::CJSensorImpl() {}
@@ -58,10 +62,19 @@ int32_t CJSensorImpl::SubscribeSensorImplEnhanced(int64_t interval, SensorDescri
         sensorDesc.location}, &cjUser_, interval, 0);
     if (ret != ERR_OK) {
         SEN_HILOGE("SetBatch failed");
+        UnsubscribeSensorEnhanced({sensorDesc.deviceId, sensorDesc.sensorType, sensorDesc.sensorId,
+            sensorDesc.location}, &cjUser_);
         return ret;
     }
-    return ActivateSensorEnhanced({sensorDesc.deviceId, sensorDesc.sensorType, sensorDesc.sensorId,
+    ret = ActivateSensorEnhanced({sensorDesc.deviceId, sensorDesc.sensorType, sensorDesc.sensorId,
         sensorDesc.location}, &cjUser_);
+    if (ret != ERR_OK) {
+        SEN_HILOGE("ActivateSensor failed");
+        UnsubscribeSensorEnhanced({sensorDesc.deviceId, sensorDesc.sensorType, sensorDesc.sensorId,
+            sensorDesc.location}, &cjUser_);
+        return ret;
+    }
+    return ERR_OK;
 }
 
 int32_t CJSensorImpl::UnsubscribeSensorImplEnhanced(SensorDescription &sensorDesc)
@@ -88,10 +101,17 @@ int32_t CJSensorImpl::SubscribeSensorImpl(int32_t sensorId, int64_t interval)
     ret = SetBatch(sensorId, &cjUser_, interval, 0);
     if (ret != ERR_OK) {
         SEN_HILOGE("SetBatch failed");
+        UnsubscribeSensor(sensorId, &cjUser_);
         return ret;
     }
 
-    return ActivateSensor(sensorId, &cjUser_);
+    ret = ActivateSensor(sensorId, &cjUser_);
+    if (ret != ERR_OK) {
+        SEN_HILOGE("ActivateSensor failed");
+        UnsubscribeSensor(sensorId, &cjUser_);
+        return ret;
+    }
+    return ERR_OK;
 }
 
 int32_t CJSensorImpl::UnsubscribeSensorImpl(int32_t sensorTypeId)
@@ -180,7 +200,12 @@ int32_t CJSensorImpl::OnSensorChange(int32_t sensorId, int64_t interval, void (*
         return ret;
     }
 
-    AddCallback2Map(sensorId, CJLambda::Create(callback));
+    int32_t deviceId = DEFAULT_DEVICE_ID;
+    if (!GetLocationDeviceId(deviceId)) {
+        SEN_HILOGW("Cant find local deviceId, default deviceId :%{public}d", deviceId);
+    }
+    SensorDescription sensorDesc = {deviceId, sensorId, DEFAULT_SENSOR_ID, IS_LOCAL_DEVICE};
+    AddCallback2MapEnhanced(sensorDesc, CJLambda::Create(callback));
     return ERR_OK;
 }
 
@@ -193,7 +218,12 @@ int32_t CJSensorImpl::OffSensorChange(int32_t sensorId)
         return ret;
     }
 
-    DelCallback(sensorId);
+    int32_t deviceId = DEFAULT_DEVICE_ID;
+    if (!GetLocationDeviceId(deviceId)) {
+        SEN_HILOGW("Cant find local deviceId, default deviceId :%{public}d", deviceId);
+    }
+    SensorDescription sensorDesc = {deviceId, sensorId, DEFAULT_SENSOR_ID, IS_LOCAL_DEVICE};
+    DelCallbackEnhanced(sensorDesc);
     return ERR_OK;
 }
 
@@ -246,20 +276,6 @@ void CJSensorImpl::EmitCallBack(SensorEvent *event)
     callback.value()(event);
 }
 
-void CJSensorImpl::AddCallback2Map(int32_t type, SensorCallbackType callback)
-{
-    std::lock_guard<std::mutex> mutex(mutex_);
-    SensorDescription sensorDesc = SensorDescription{DEFAULT_DEVICE_ID, type, DEFAULT_SENSOR_ID, IS_LOCAL_DEVICE};
-    callbackMap_[sensorDesc]= callback;
-}
-
-void CJSensorImpl::DelCallback(int32_t type)
-{
-    std::lock_guard<std::mutex> mutex(mutex_);
-    SensorDescription sensorDesc = SensorDescription{DEFAULT_DEVICE_ID, type, DEFAULT_SENSOR_ID, IS_LOCAL_DEVICE};
-    callbackMap_.erase(sensorDesc);
-}
-
 void CJSensorImpl::AddCallback2MapEnhanced(SensorDescription sensorDesc, SensorCallbackType callback)
 {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -270,6 +286,24 @@ void CJSensorImpl::DelCallbackEnhanced(SensorDescription sensorDesc)
 {
     std::lock_guard<std::mutex> mutex(mutex_);
     callbackMap_.erase(sensorDesc);
+}
+
+bool CJSensorImpl::GetLocationDeviceId(int32_t &deviceId)
+{
+    SensorInfo *sensorInfos = nullptr;
+    int32_t count = 0;
+    int32_t ret = GetAllSensors(&sensorInfos, &count);
+    if (ret != ERR_OK) {
+        SEN_HILOGE("GetAllSensors failed");
+        return false;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        if (sensorInfos[i].location == IS_LOCAL_DEVICE) {
+            deviceId = sensorInfos[i].deviceId;
+            return true;
+        }
+    }
+    return false;
 }
 
 std::optional<SensorCallbackType> CJSensorImpl::FindCallback(SensorDescription sensorDesc)
@@ -285,6 +319,10 @@ std::optional<SensorCallbackType> CJSensorImpl::FindCallback(SensorDescription s
 
 CGeomagneticData CJSensorImpl::GetGeomagneticInfo(CLocationOptions location, int64_t timeMillis)
 {
+    if (timeMillis < MIN_TIME_MILLIS) {
+        SEN_HILOGE("Invalid timeMillis, clamp to lower bound");
+        timeMillis = MIN_TIME_MILLIS;
+    }
     GeomagneticField geomagneticField(location.latitude, location.longitude, location.altitude, timeMillis);
     CGeomagneticData res = {
         .x = geomagneticField.ObtainX(),
@@ -341,9 +379,10 @@ int32_t CJSensorImpl::GetAngleModify(const CArrFloat32 &curRotationMatrix, const
 
 int32_t CJSensorImpl::GetRotationMatrix(const CArrFloat32 &rotationCArr, CArrFloat32 &rotation)
 {
+    std::vector<float> rotationVector = ConvertCArr2Vector(rotationCArr);
     std::vector<float> rotationMatrix(THREE_DIMENSIONAL_MATRIX_LENGTH);
     SensorAlgorithm sensorAlgorithm;
-    int32_t ret = sensorAlgorithm.CreateRotationMatrix(ConvertCArr2Vector(rotationCArr), rotationMatrix);
+    int32_t ret = sensorAlgorithm.CreateRotationMatrix(rotationVector, rotationMatrix);
     if (ret != ERR_OK) {
         SEN_HILOGE("Get rotation matrix failed, ret:%{public}d", ret);
         return ret;
@@ -436,24 +475,31 @@ int32_t CJSensorImpl::GetAllSensorList(CSensorArray &sensorList)
         return ERR_OK;
     }
 
-    sensorList.head = static_cast<CSensor *>(malloc(sizeof(CSensor) * count));
+    std::vector<SensorInfo> localSensorInfos(sensorInfos, sensorInfos + count);
+    std::vector<SensorInfo> validSensorInfos;
+    for (const auto &info : localSensorInfos) {
+        if ((info.sensorTypeId == SENSOR_TYPE_ID_AMBIENT_LIGHT1) ||
+            (info.sensorTypeId == SENSOR_TYPE_ID_PROXIMITY1) ||
+            (info.sensorTypeId > GL_SENSOR_TYPE_PRIVATE_MIN_VALUE)) {
+            continue;
+        }
+        validSensorInfos.push_back(info);
+    }
+    int32_t validCount = static_cast<int32_t>(validSensorInfos.size());
+    if (validCount == 0) {
+        return ERR_OK;
+    }
+
+    sensorList.head = static_cast<CSensor *>(calloc(static_cast<size_t>(validCount), sizeof(CSensor)));
     if (sensorList.head == nullptr) {
         SEN_HILOGE("Malloc failed.");
         return ERR_OK;
     }
 
-    int32_t size = 0;
-    for (int32_t i = 0; i < count; ++i) {
-        if ((sensorInfos[i].sensorTypeId == SENSOR_TYPE_ID_AMBIENT_LIGHT1) ||
-            (sensorInfos[i].sensorTypeId == SENSOR_TYPE_ID_PROXIMITY1) ||
-            (sensorInfos[i].sensorTypeId > GL_SENSOR_TYPE_PRIVATE_MIN_VALUE)) {
-            SEN_HILOGD("This sensor is secondary ambient light");
-            continue;
-        }
-        Transform2CSensor(sensorInfos[i], sensorList.head[size]);
-        ++size;
+    for (int32_t i = 0; i < validCount; ++i) {
+        Transform2CSensor(validSensorInfos[i], sensorList.head[i]);
     }
-    sensorList.size = size;
+    sensorList.size = validCount;
 
     return ERR_OK;
 }

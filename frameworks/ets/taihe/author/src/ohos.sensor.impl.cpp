@@ -1284,7 +1284,6 @@ void OnCommon(int32_t sensorTypeId, callbackType cb, uintptr_t opq, optional_vie
     if (options.has_value() && !GetInterval(options.value(), interval)) {
         SEN_HILOGW("Get interval failed");
     }
-    SEN_HILOGD("Interval is %{public}" PRId64, interval);
     if (options.has_value() && options.value().sensorInfoParam.has_value()) {
         const auto& param = options.value().sensorInfoParam.value();
         if (param.deviceId.has_value()) {
@@ -1374,10 +1373,15 @@ void OnceWearDetection(callback_view<void(WearDetectionResponse const &)> f, uin
 
 int32_t RemoveAllCallback(int32_t sensorTypeId)
 {
+    SEN_HILOGI("SubEvent op=off_all kit=Sensor Service Kit event=%{public}d", sensorTypeId);
     std::lock_guard<std::mutex> onCallbackLock(g_onMutex);
     std::vector<sptr<CallbackObject>> callbackInfos = g_onCallbackInfos[sensorTypeId];
     for (auto iter = callbackInfos.begin(); iter != callbackInfos.end();) {
-        CHKPC(*iter);
+        if (*iter == nullptr) {
+            SEN_HILOGW("callback is null, skip then continue");
+            iter = callbackInfos.erase(iter);
+            continue;
+        }
         if (auto *env = taihe::get_env()) {
             if (env->GlobalReference_Delete((*iter)->ref) != ANI_OK) {
                 SEN_HILOGW("Delete global reference failed");
@@ -1406,7 +1410,11 @@ int32_t RemoveCallback(int32_t sensorTypeId, uintptr_t opq)
     }
     std::vector<sptr<CallbackObject>> callbackInfos = g_onCallbackInfos[sensorTypeId];
     for (auto iter = callbackInfos.begin(); iter != callbackInfos.end();) {
-        CHKPC(*iter);
+        if (*iter == nullptr) {
+            SEN_HILOGW("callback is null, skip then continue");
+            ++iter;
+            continue;
+        }
         ani_boolean isEqual = false;
         if ((env->Reference_StrictEquals(callbackRef, (*iter)->ref, &isEqual) == ANI_OK) && isEqual) {
             if (env->GlobalReference_Delete((*iter)->ref) != ANI_OK) {
@@ -1886,7 +1894,11 @@ int32_t RemoveStatusChangeCallback(uintptr_t opq)
     }
 
     for (auto iter = g_statusChangeCallbackInfos.begin(); iter != g_statusChangeCallbackInfos.end();) {
-        CHKPC(*iter);
+        if (*iter == nullptr) {
+            SEN_HILOGW("callback is null, skip then continue");
+            ++iter;
+            continue;
+        }
         ani_boolean isEqual = false;
         if ((env->Reference_StrictEquals(callbackRef, (*iter)->ref, &isEqual) == ANI_OK) && isEqual) {
             if (env->GlobalReference_Delete((*iter)->ref) != ANI_OK) {
@@ -2093,6 +2105,10 @@ int32_t GetLocalDeviceIdInner()
         };
         result.push_back(sensorInfo);
     }
+    if (sensorInfos != nullptr) {
+        free(sensorInfos);
+        sensorInfos = nullptr;
+    }
     return taihe::array<::ohos::sensor::Sensor>(result);
 }
 } // namespace
@@ -2100,16 +2116,29 @@ int32_t GetLocalDeviceIdInner()
 // Since there macros are auto-generate, lint will cause false positive.
 // NOLINTBEGIN
 TH_EXPORT_CPP_API_getRotationMatrixSyncGrav(getRotationMatrixSyncGrav);
+TH_EXPORT_CPP_API_getRotationMatrixPromiseGrav(getRotationMatrixSyncGrav);
 TH_EXPORT_CPP_API_getOrientationSync(getOrientationSync);
+TH_EXPORT_CPP_API_getOrientationPromise(getOrientationSync);
 TH_EXPORT_CPP_API_getRotationMatrixSync(getRotationMatrixSync);
+TH_EXPORT_CPP_API_getRotationMatrixPromise(getRotationMatrixSync);
 TH_EXPORT_CPP_API_getSensorListSync(getSensorListSync);
+TH_EXPORT_CPP_API_getSensorListAsync(getSensorListSync);
+TH_EXPORT_CPP_API_getSensorListPromise(getSensorListSync);
 TH_EXPORT_CPP_API_getSingleSensorSync(getSingleSensorSync);
+TH_EXPORT_CPP_API_getSingleSensorAsync(getSingleSensorSync);
+TH_EXPORT_CPP_API_getSingleSensorPromise(getSingleSensorSync);
 TH_EXPORT_CPP_API_getQuaternionSync(getQuaternionSync);
+TH_EXPORT_CPP_API_getQuaternionPromise(getQuaternionSync);
 TH_EXPORT_CPP_API_transformRotationMatrixSync(transformRotationMatrixSync);
+TH_EXPORT_CPP_API_transformRotationMatrixPromise(transformRotationMatrixSync);
 TH_EXPORT_CPP_API_getAngleVariationSync(getAngleVariationSync);
+TH_EXPORT_CPP_API_getAngleVariationPromise(getAngleVariationSync);
 TH_EXPORT_CPP_API_getInclinationSync(getInclinationSync);
+TH_EXPORT_CPP_API_getInclinationPromise(getInclinationSync);
 TH_EXPORT_CPP_API_getDeviceAltitudeSync(getDeviceAltitudeSync);
+TH_EXPORT_CPP_API_getDeviceAltitudePromise(getDeviceAltitudeSync);
 TH_EXPORT_CPP_API_getGeomagneticInfoSync(getGeomagneticInfoSync);
+TH_EXPORT_CPP_API_getGeomagneticInfoPromise(getGeomagneticInfoSync);
 TH_EXPORT_CPP_API_OnWearDetectionChange(OnWearDetection);
 TH_EXPORT_CPP_API_OnceWearDetectionChange(OnceWearDetection);
 TH_EXPORT_CPP_API_OffWearDetectionChange(OffWearDetection);

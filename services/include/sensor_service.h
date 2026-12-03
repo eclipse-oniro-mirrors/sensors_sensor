@@ -64,6 +64,8 @@ public:
     ErrCode SetDeviceStatus(uint32_t deviceStatus) override;
     ErrCode TransferClientRemoteObject(const sptr<IRemoteObject> &sensorClient) override;
     ErrCode DestroyClientRemoteObject(const sptr<IRemoteObject> &sensorClient) override;
+    ErrCode BlockSensorDataByPid(int32_t targetPid, const std::vector<int32_t> &sensorTypes) override;
+    ErrCode UnblockSensorDataByClient(int32_t targetPid) override;
 
 private:
     DISALLOW_COPY_AND_MOVE(SensorService);
@@ -90,11 +92,8 @@ private:
     };
 
     void RegisterClientDeathRecipient(sptr<IRemoteObject> sensorClient, int32_t pid);
-    void UnregisterClientDeathRecipient(sptr<IRemoteObject> sensorClient);
     bool InitSensorPolicy();
     void ReportOnChangeData(const SensorDescription &sensorDesc);
-    void ReportSensorSysEvent(int32_t sensorType, bool enable, int32_t pid, int64_t samplingPeriodNs = 0,
-        int64_t maxReportDelayNs = 0);
     ErrCode DisableSensor(const SensorDescription &sensorDesc, int32_t pid);
     bool RegisterPermCallback(int32_t sensorType);
     void UnregisterPermCallback();
@@ -105,7 +104,6 @@ private:
     int32_t GetDeviceType();
     void SetCritical();
     void LoadMotionTransform(int32_t systemAbilityId);
-    void MotionSensorRevision();
     void UpdateDeviceStatus();
     int32_t SubscribeCommonEvent(const std::string &eventName, EventReceiver receiver);
     void OnReceiveEvent(const EventFwk::CommonEventData &data);
@@ -138,7 +136,6 @@ private:
     std::shared_ptr<PermStateChangeCb> permStateChangeCb_ = nullptr;
     ErrCode SaveSubscriber(const SensorDescription &sensorDesc, int64_t samplingPeriodNs, int64_t maxReportDelayNs);
     std::atomic_bool isReportActiveInfo_ = false;
-    static std::atomic_bool isAccessTokenServiceActive_;
     static std::atomic_bool isMemoryMgrServiceActive_;
     static std::atomic_bool isCritical_;
     static std::atomic_bool isDataShareReady_;

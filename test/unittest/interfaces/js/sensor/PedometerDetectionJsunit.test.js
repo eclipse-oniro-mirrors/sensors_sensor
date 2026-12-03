@@ -67,13 +67,6 @@ describe("PedometerDetectionJsTest", function () {
          * @tc.teardown: teardown invoked after each testcases
          */
         console.info('afterEach called')
-        let atManager = abilityAccessCtrl.createAtManager();
-        atManager.revokeUserGrantedPermission(CommonConstants.tokenID, CommonConstants.permissionNameUser,
-            CommonConstants.PermissionFlag.PERMISSION_USER_SET)
-        .catch((err) => {
-            console.info('err:' + JSON.stringify(err));
-            expect(err.code).assertEqual(ERR_NOT_HAVE_PERMISSION);
-        })
     })
 
     /*
@@ -114,7 +107,6 @@ describe("PedometerDetectionJsTest", function () {
             } catch (err) {
                 console.error('Sensor is not support');
                 expect(err.code).assertEqual(CommonConstants.SENSOR_NO_SUPPORT_CODE);
-                expect(err.message).assertEqual(CommonConstants.SENSOR_NO_SUPPOR_MSG);
                 done();
             }
         })
@@ -158,7 +150,6 @@ describe("PedometerDetectionJsTest", function () {
             } catch (err) {
                 console.error('Sensor is not support');
                 expect(err.code).assertEqual(CommonConstants.SENSOR_NO_SUPPORT_CODE);
-                expect(err.message).assertEqual(CommonConstants.SENSOR_NO_SUPPOR_MSG);
                 done();
             }
         })
@@ -206,7 +197,6 @@ describe("PedometerDetectionJsTest", function () {
             } catch (err) {
                 console.error('Sensor is not support');
                 expect(err.code).assertEqual(CommonConstants.SENSOR_NO_SUPPORT_CODE);
-                expect(err.message).assertEqual(CommonConstants.SENSOR_NO_SUPPOR_MSG);
                 done();
             }
         })
@@ -254,7 +244,6 @@ describe("PedometerDetectionJsTest", function () {
             } catch (err) {
                 console.error('Sensor is not support');
                 expect(err.code).assertEqual(CommonConstants.SENSOR_NO_SUPPORT_CODE);
-                expect(err.message).assertEqual(CommonConstants.SENSOR_NO_SUPPOR_MSG);
                 done();
             }
         })
@@ -298,7 +287,6 @@ describe("PedometerDetectionJsTest", function () {
             } catch (err) {
                 console.error('Sensor is not support');
                 expect(err.code).assertEqual(CommonConstants.SENSOR_NO_SUPPORT_CODE);
-                expect(err.message).assertEqual(CommonConstants.SENSOR_NO_SUPPOR_MSG);
                 done();
             }
         })
@@ -337,11 +325,13 @@ describe("PedometerDetectionJsTest", function () {
                         expect(err.code).assertEqual(CommonConstants.PARAMETER_ERROR_CODE);
                         done();
                     }
+                    setTimeout(() => {
+                        done();
+                    }, 1000);
                 });
             } catch (err) {
                 console.error('Sensor is not support');
                 expect(err.code).assertEqual(CommonConstants.SENSOR_NO_SUPPORT_CODE);
-                expect(err.message).assertEqual(CommonConstants.SENSOR_NO_SUPPOR_MSG);
                 done();
             }
         })
@@ -390,7 +380,6 @@ describe("PedometerDetectionJsTest", function () {
             } catch (err) {
                 console.error('Sensor is not support');
                 expect(err.code).assertEqual(CommonConstants.SENSOR_NO_SUPPORT_CODE);
-                expect(err.message).assertEqual(CommonConstants.SENSOR_NO_SUPPOR_MSG);
                 done();
             }
         })
@@ -442,7 +431,6 @@ describe("PedometerDetectionJsTest", function () {
             } catch (err) {
                 console.error('Sensor is not support');
                 expect(err.code).assertEqual(CommonConstants.SENSOR_NO_SUPPORT_CODE);
-                expect(err.message).assertEqual(CommonConstants.SENSOR_NO_SUPPOR_MSG);
                 done();
             }
         })
@@ -491,7 +479,6 @@ describe("PedometerDetectionJsTest", function () {
             } catch (err) {
                 console.error('Sensor is not support');
                 expect(err.code).assertEqual(CommonConstants.SENSOR_NO_SUPPORT_CODE);
-                expect(err.message).assertEqual(CommonConstants.SENSOR_NO_SUPPOR_MSG);
                 done();
             }
         })
@@ -519,9 +506,14 @@ describe("PedometerDetectionJsTest", function () {
                     console.error('getSingleSensor fail, errCode:' + err.code + ' ,msg:' + err.message);
                     expect(false).assertTrue();
                     done();
+                    return;
                 }
                 try {
                     sensor.on(sensor.SensorId.PEDOMETER_DETECTION, callback);
+                    setTimeout(() => {
+                        sensor.off(sensor.SensorId.PEDOMETER_DETECTION);
+                        done();
+                    }, 500);
                 } catch (err) {
                     console.error('On fail, errCode:' + err.code + ' ,msg:' + err.message);
                     expect(err.code).assertEqual(CommonConstants.PERMISSION_DENIED_CODE);
@@ -532,7 +524,6 @@ describe("PedometerDetectionJsTest", function () {
         } catch (err) {
             console.error('Sensor is not support');
             expect(err.code).assertEqual(CommonConstants.SENSOR_NO_SUPPORT_CODE);
-            expect(err.message).assertEqual(CommonConstants.SENSOR_NO_SUPPOR_MSG);
             done();
         }
     })

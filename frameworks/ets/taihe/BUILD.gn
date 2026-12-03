@@ -29,6 +29,7 @@ copy_taihe_idl("copy_taihe") {
 ohos_taihe("run_taihe") {
   taihe_generated_file_path = "$taihe_generated_file_path"
   deps = [ ":copy_taihe" ]
+  use_ats = true
   outputs = [
     "$taihe_generated_file_path/src/ohos.sensor.abi.c",
     "$taihe_generated_file_path/src/ohos.sensor.ani.cpp",
@@ -59,11 +60,13 @@ taihe_shared_library("sensor_taihe_native") {
     "author/src/ani_constructor.cpp",
     "author/src/ohos.sensor.impl.cpp",
   ]
+  version_script = "libsensor_taihe_native.map"
   deps = [
     ":run_taihe",
     "$SUBSYSTEM_DIR/frameworks/native:sensor_interface_native"
   ]
   external_deps = [
+    "bounds_checking_function:libsec_shared",
     "bundle_framework:appexecfwk_base",
     "bundle_framework:appexecfwk_core",
     "c_utils:utils",
@@ -76,7 +79,7 @@ taihe_shared_library("sensor_taihe_native") {
 generate_static_abc("sensor_abc") {
   base_url = "$taihe_generated_file_path"
   files = [
-    "$taihe_generated_file_path/@ohos.sensor.ets",
+    "$taihe_generated_file_path/@ohos.sensor.ats",
   ]
   is_boot_abc = "True"
   device_dst_file = "/system/framework/sensor_abc.abc"

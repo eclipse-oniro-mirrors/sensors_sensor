@@ -16,6 +16,7 @@
 #include "sensor_agent_proxy.h"
 
 #include "print_sensor_data.h"
+#include "securec.h"
 #include "sensor_service_client.h"
 #include "sensor_xcollie.h"
 #undef LOG_TAG
@@ -84,9 +85,6 @@ void SensorAgentProxy::HandleSensorData(SensorEvent *events,
             eventStream.sensorId, eventStream.location});
         for (const auto &callback : callbacks) {
             CHKPV(callback);
-            if (eventStream.sensorTypeId == SENSOR_TYPE_ID_HALL_EXT) {
-                PrintSensorData::GetInstance().ControlSensorClientPrint(callback, eventStream);
-            }
             callback(&eventStream);
             PrintSensorData::GetInstance().ControlSensorClientPrint(callback, eventStream);
         }
@@ -96,15 +94,14 @@ void SensorAgentProxy::HandleSensorData(SensorEvent *events,
 void SensorAgentProxy::SetIsChannelCreated(bool isChannelCreated)
 {
     CALL_LOG_ENTER;
-    std::lock_guard<std::mutex> chanelLock(chanelMutex_);
-    isChannelCreated_ = isChannelCreated;
+    isChannelCreated_.store(isChannelCreated);
 }
 
 int32_t SensorAgentProxy::CreateSensorDataChannel()
 {
     CALL_LOG_ENTER;
     std::lock_guard<std::mutex> chanelLock(chanelMutex_);
-    if (isChannelCreated_) {
+    if (isChannelCreated_.load()) {
         SEN_HILOGI("The channel has already been created");
         return ERR_OK;
     }
@@ -128,7 +125,7 @@ int32_t SensorAgentProxy::CreateSensorDataChannel()
         SEN_HILOGE("Transfer data channel failed, ret:%{public}d, destroyRet:%{public}d", ret, destroyRet);
         return ret;
     }
-    isChannelCreated_ = true;
+    isChannelCreated_.store(true);
     return ERR_OK;
 }
 
@@ -136,7 +133,7 @@ int32_t SensorAgentProxy::DestroySensorDataChannel()
 {
     CALL_LOG_ENTER;
     std::lock_guard<std::mutex> chanelLock(chanelMutex_);
-    if (!isChannelCreated_) {
+    if (!isChannelCreated_.load()) {
         SEN_HILOGI("Channel has been destroyed");
         return ERR_OK;
     }
@@ -152,7 +149,7 @@ int32_t SensorAgentProxy::DestroySensorDataChannel()
         SEN_HILOGE("Destroy service data channel fail, ret:%{public}d", ret);
         return ret;
     }
-    isChannelCreated_ = false;
+    isChannelCreated_.store(false);
     return ERR_OK;
 }
 
@@ -162,7 +159,7 @@ int32_t SensorAgentProxy::ActivateSensor(const SensorDescription &sensorDesc, co
         sensorDesc.deviceId, sensorDesc.sensorType, sensorDesc.sensorId);
     CHKPR(user, OHOS::Sensors::ERROR);
     CHKPR(user->callback, OHOS::Sensors::ERROR);
-    if (samplingInterval_ < 0 || reportInterval_ < 0) {
+    if (samplingInterval_.load() < 0 || reportInterval_.load() < 0) {
         SEN_HILOGE("SamplingPeriod or reportInterval_ is invalid");
         return ERROR;
     }
@@ -182,12 +179,14 @@ int32_t SensorAgentProxy::ActivateSensor(const SensorDescription &sensorDesc, co
         return ERROR;
     }
     SensorXcollie sensorXcollie("SensorAgentProxy:EnableSensor", XCOLLIE_TIMEOUT_15S);
-    int32_t ret = SEN_CLIENT.EnableSensor(sensorDesc, samplingInterval_, reportInterval_);
+    int32_t ret = SEN_CLIENT.EnableSensor(sensorDesc, samplingInterval_.load(), reportInterval_.load());
     if (ret != 0) {
         SEN_HILOGE("Enable sensor failed, ret:%{public}d", ret);
-        subscribeSet.erase(user);
-        if (subscribeSet.empty()) {
-            subscribeMap_.erase(sensorDesc);
+        if (ret != ERROR && ret != SENSOR_NATIVE_SAM_ERR && ret != SENSOR_NATIVE_GET_SERVICE_ERR) {
+            subscribeSet.erase(user);
+            if (subscribeSet.empty()) {
+                subscribeMap_.erase(sensorDesc);
+            }
         }
         return ret;
     }
@@ -263,8 +262,8 @@ int32_t SensorAgentProxy::SetBatch(const SensorDescription &sensorDesc, const Se
         SEN_HILOGE("Subscribe user first");
         return OHOS::Sensors::ERROR;
     }
-    samplingInterval_ = samplingInterval;
-    reportInterval_ = reportInterval;
+    samplingInterval_.store(samplingInterval);
+    reportInterval_.store(reportInterval);
     return OHOS::Sensors::SUCCESS;
 }
 
@@ -475,8 +474,8 @@ int32_t SensorAgentProxy::GetDeviceSensors(int32_t deviceId, SensorInfo **single
         }
     }
     int32_t filteredCount = static_cast<int32_t>(filteredSensorInfos.size());
-    auto newSensorInfo = std::make_unique<SensorInfo[]>(filteredCount);
-    if (!newSensorInfo) {
+    SensorInfo *newSensorInfo = static_cast<SensorInfo *>(malloc(sizeof(SensorInfo) * filteredCount));
+    if (newSensorInfo == nullptr && filteredCount != 0) {
         SEN_HILOGE("Failed to allocate memory for filtered sensorInfos");
         return ERROR;
     }
@@ -484,7 +483,7 @@ int32_t SensorAgentProxy::GetDeviceSensors(int32_t deviceId, SensorInfo **single
         newSensorInfo[i] = filteredSensorInfos[i];
     }
     free(*singleDevSensorInfo);
-    *singleDevSensorInfo = newSensorInfo.release();
+    *singleDevSensorInfo = newSensorInfo;
     *count = filteredCount;
     return SUCCESS;
 }
@@ -558,20 +557,21 @@ int32_t SensorAgentProxy::UpdateSensorInfosCache(const std::vector<Sensor>& sing
         SEN_HILOGE("The number of sensors exceeds the maximum value");
         return ERROR;
     }
-    std::unique_ptr<SensorInfo[]> newSensorInfos = std::make_unique<SensorInfo[]>(newTotalCount);
+    SensorInfo *newSensorInfos = static_cast<SensorInfo *>(malloc(sizeof(SensorInfo) * newTotalCount));
     if (newSensorInfos == nullptr) {
         SEN_HILOGE("Failed to allocate memory for newSensorInfos");
         return ERROR;
     }
-    if (sensorInfoCheck_.sensorInfos) {
-        std::copy(sensorInfoCheck_.sensorInfos, sensorInfoCheck_.sensorInfos + sensorInfoCount_, newSensorInfos.get());
+    if (sensorInfoCheck_.sensorInfos != nullptr) {
+        std::copy(sensorInfoCheck_.sensorInfos, sensorInfoCheck_.sensorInfos + sensorInfoCount_, newSensorInfos);
     }
     for (const auto& sensor : singleDevSensors) {
         if (!FindSensorInfo(sensor.GetDeviceId(), sensor.GetSensorId(), sensor.GetSensorTypeId())) {
             UpdateSensorInfo(&newSensorInfos[currentInfoCount++], sensor);
         }
     }
-    sensorInfoCheck_.sensorInfos = newSensorInfos.release();
+    free(sensorInfoCheck_.sensorInfos);
+    sensorInfoCheck_.sensorInfos = newSensorInfos;
     sensorInfoCount_ = static_cast<int32_t>(newTotalCount);
     return SUCCESS;
 }
@@ -636,6 +636,47 @@ int32_t SensorAgentProxy::ResumeSensors(int32_t pid)
     return ret;
 }
 
+namespace {
+int32_t ConvertActiveInfos(const std::vector<ActiveInfo> &activeInfoList)
+{
+    size_t activeInfoCount = activeInfoList.size();
+    if (activeInfoCount == 0 || activeInfoCount > MAX_SENSOR_LIST_SIZE) {
+        SEN_HILOGE("Active info count is invalid, count:%{public}zu", activeInfoCount);
+        return ERROR;
+    }
+    sensorActiveInfos_ = (SensorActiveInfo *)malloc(sizeof(SensorActiveInfo) * activeInfoCount);
+    CHKPR(sensorActiveInfos_, ERROR);
+    for (size_t i = 0; i < activeInfoCount; ++i) {
+        SensorActiveInfo *curActiveInfo = sensorActiveInfos_ + i;
+        curActiveInfo->pid = activeInfoList[i].GetPid();
+        curActiveInfo->sensorId = activeInfoList[i].GetSensorId();
+        curActiveInfo->samplingPeriodNs = activeInfoList[i].GetSamplingPeriodNs();
+        curActiveInfo->maxReportDelayNs = activeInfoList[i].GetMaxReportDelayNs();
+    }
+    return ERR_OK;
+}
+
+SensorActiveInfo *CopyActiveInfos(size_t activeInfoCount)
+{
+    if (activeInfoCount == 0 || activeInfoCount > MAX_SENSOR_LIST_SIZE) {
+        SEN_HILOGE("Active info count is invalid, count:%{public}zu", activeInfoCount);
+        return nullptr;
+    }
+    SensorActiveInfo *infos = (SensorActiveInfo *)malloc(sizeof(SensorActiveInfo) * activeInfoCount);
+    if (infos == nullptr) {
+        return nullptr;
+    }
+    errno_t ret = memcpy_s(infos, sizeof(SensorActiveInfo) * activeInfoCount, sensorActiveInfos_,
+        sizeof(SensorActiveInfo) * activeInfoCount);
+    if (ret != EOK) {
+        SEN_HILOGE("Copy active infos failed");
+        free(infos);
+        return nullptr;
+    }
+    return infos;
+}
+} // namespace
+
 int32_t SensorAgentProxy::GetSensorActiveInfos(int32_t pid,
     SensorActiveInfo **sensorActiveInfos, int32_t *count) const
 {
@@ -669,16 +710,13 @@ int32_t SensorAgentProxy::GetSensorActiveInfos(int32_t pid,
         SEN_HILOGE("The number of active info exceeds the maximum value, count:%{public}zu", activeInfoCount);
         return ERROR;
     }
-    sensorActiveInfos_ = (SensorActiveInfo *)malloc(sizeof(SensorActiveInfo) * activeInfoCount);
-    CHKPR(sensorActiveInfos_, ERROR);
-    for (size_t i = 0; i < activeInfoCount; ++i) {
-        SensorActiveInfo *curActiveInfo = sensorActiveInfos_ + i;
-        curActiveInfo->pid = activeInfoList[i].GetPid();
-        curActiveInfo->sensorId = activeInfoList[i].GetSensorId();
-        curActiveInfo->samplingPeriodNs = activeInfoList[i].GetSamplingPeriodNs();
-        curActiveInfo->maxReportDelayNs = activeInfoList[i].GetMaxReportDelayNs();
+    ret = ConvertActiveInfos(activeInfoList);
+    if (ret != ERR_OK) {
+        return ret;
     }
-    *sensorActiveInfos = sensorActiveInfos_;
+    SensorActiveInfo *infos = CopyActiveInfos(activeInfoCount);
+    CHKPR(infos, ERROR);
+    *sensorActiveInfos = infos;
     *count = static_cast<int32_t>(activeInfoCount);
     return ERR_OK;
 }
@@ -829,16 +867,46 @@ bool SensorAgentProxy::HandlePlugSensorData(const SensorPlugData &info) __attrib
     if (!UpdateSensorInfo(info)) {
         return false;
     }
-    std::lock_guard<std::recursive_mutex> subscribePlugLock(subscribePlugMutex_);
+    std::set<const SensorUser *> copySubscribeSet;
     SensorStatusEvent event;
-    UpdateSensorStatusEvent(event, info);
-    for (const auto &it : subscribeSet_) {
+    {
+        std::lock_guard<std::recursive_mutex> subscribePlugLock(subscribePlugMutex_);
+        UpdateSensorStatusEvent(event, info);
+        copySubscribeSet = subscribeSet_;
+    }
+    for (const auto &it : copySubscribeSet) {
         if (it->plugCallback != nullptr) {
             SEN_HILOGD("plug callback is run");
             it->plugCallback(&event);
         }
     }
     return true;
+}
+
+int32_t SensorAgentProxy::BlockSensorDataByPid(int32_t targetPid, const std::vector<int32_t> &sensorTypes)
+{
+    CALL_LOG_ENTER;
+    if (targetPid < 0) {
+        SEN_HILOGE("Pid is invalid, pid:%{public}d", targetPid);
+        return PARAMETER_ERROR;
+    }
+    SensorXcollie sensorXcollie("SensorAgentProxy:BlockSensorDataByPid", XCOLLIE_TIMEOUT_5S);
+    int32_t ret = SEN_CLIENT.BlockSensorDataByPid(targetPid, sensorTypes);
+    if (ret != ERR_OK) {
+        SEN_HILOGD("block sensors failed, ret:%{public}d", ret);
+    }
+    return ret;
+}
+
+int32_t SensorAgentProxy::UnblockSensorDataByClient(int32_t targetPid)
+{
+    CALL_LOG_ENTER;
+    SensorXcollie sensorXcollie("SensorAgentProxy:UnblockSensorDataByClient", XCOLLIE_TIMEOUT_5S);
+    int32_t ret = SEN_CLIENT.UnblockSensorDataByClient(targetPid);
+    if (ret != ERR_OK) {
+        SEN_HILOGD("unblock sensors failed, ret:%{public}d", ret);
+    }
+    return ret;
 }
 } // namespace Sensors
 } // namespace OHOS

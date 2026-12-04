@@ -30,6 +30,7 @@ constexpr size_t DATA_MIN_SIZE = 1;
 constexpr size_t MAX_OPS = 6;
 constexpr size_t LOOP_START_INDEX = 0;
 constexpr float INITIAL_FLOAT_ZERO = 0.0f;
+constexpr float FLOAT_EPSILON = 1e-6f;
 constexpr float MIN_NORM_GRAVITY = 1.2f;
 constexpr float MIN_NORM_GEOMAGNETIC = 1.0f;
 constexpr size_t VECTOR_SIZE_3 = 3;
@@ -71,7 +72,7 @@ static void NormalizeNonZero(std::vector<float> &v, float minNorm)
     for (auto f : v) {
         sum += f * f;
     }
-    if (sum >= minNorm * minNorm) {
+    if (sum >= minNorm * minNorm - FLOAT_EPSILON) {
         return;
     }
     if (v.size() >= VECTOR_SIZE_3) {

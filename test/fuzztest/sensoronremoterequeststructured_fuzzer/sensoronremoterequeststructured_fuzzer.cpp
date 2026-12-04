@@ -101,79 +101,74 @@ void SetUpTestCase()
     isPermSet = true;
 }
 
-void WriteSensorDescIPC(MessageParcel &datas, FuzzedDataProvider &fdp)
+bool WriteSensorDescIPC(MessageParcel &datas, FuzzedDataProvider &fdp)
 {
     SensorDescriptionIPC sensorDesc;
     sensorDesc.deviceId = fdp.ConsumeIntegral<int32_t>();
     sensorDesc.sensorType = fdp.ConsumeIntegral<int32_t>();
     sensorDesc.sensorId = fdp.ConsumeIntegral<int32_t>();
     sensorDesc.location = fdp.ConsumeIntegral<int32_t>();
-    (void)datas.WriteParcelable(&sensorDesc);
+    return datas.WriteParcelable(&sensorDesc);
 }
 
-void FillEnableSensorParcel(MessageParcel &datas, FuzzedDataProvider &fdp)
+bool FillEnableSensorParcel(MessageParcel &datas, FuzzedDataProvider &fdp)
 {
-    WriteSensorDescIPC(datas, fdp);
+    if (!WriteSensorDescIPC(datas, fdp)) {
+        return false;
+    }
     int64_t samplingPeriodNs = fdp.ConsumeIntegral<int64_t>();
     int64_t maxReportDelayNs = fdp.ConsumeIntegral<int64_t>();
-    datas.WriteInt64(samplingPeriodNs);
-    datas.WriteInt64(maxReportDelayNs);
+    return datas.WriteInt64(samplingPeriodNs) && datas.WriteInt64(maxReportDelayNs);
 }
 
-void FillDataChannelParcel(MessageParcel &datas, FuzzedDataProvider &fdp)
+bool FillRemoteObjectParcel(MessageParcel &datas)
+{
+    if (g_remote == nullptr) {
+        return true;
+    }
+    return datas.WriteRemoteObject(g_remote);
+}
+
+bool FillDataChannelParcel(MessageParcel &datas, FuzzedDataProvider &fdp)
 {
     int32_t fd = fdp.ConsumeIntegral<int32_t>();
-    datas.WriteFileDescriptor(fd);
-    if (g_remote != nullptr) {
-        datas.WriteRemoteObject(g_remote);
+    if (!datas.WriteFileDescriptor(fd)) {
+        return false;
     }
+    return FillRemoteObjectParcel(datas);
 }
 
-void FillRemoteObjectParcel(MessageParcel &datas)
-{
-    if (g_remote != nullptr) {
-        datas.WriteRemoteObject(g_remote);
-    }
-}
-
-void FillPidParcel(MessageParcel &datas, FuzzedDataProvider &fdp)
+bool FillPidParcel(MessageParcel &datas, FuzzedDataProvider &fdp)
 {
     int32_t pid = fdp.ConsumeIntegral<int32_t>();
-    datas.WriteInt32(pid);
+    return datas.WriteInt32(pid);
 }
 
-void FillParcelByCode(ISensorServiceIpcCode code, MessageParcel &datas, FuzzedDataProvider &fdp)
+bool FillParcelByCode(ISensorServiceIpcCode code, MessageParcel &datas, FuzzedDataProvider &fdp)
 {
     switch (code) {
         case ISensorServiceIpcCode::COMMAND_ENABLE_SENSOR:
-            FillEnableSensorParcel(datas, fdp);
-            break;
+            return FillEnableSensorParcel(datas, fdp);
         case ISensorServiceIpcCode::COMMAND_DISABLE_SENSOR:
-            WriteSensorDescIPC(datas, fdp);
-            break;
+            return WriteSensorDescIPC(datas, fdp);
         case ISensorServiceIpcCode::COMMAND_GET_SENSOR_LIST_BY_DEVICE:
-            datas.WriteInt32(fdp.ConsumeIntegral<int32_t>());
-            break;
+            return datas.WriteInt32(fdp.ConsumeIntegral<int32_t>());
         case ISensorServiceIpcCode::COMMAND_TRANSFER_DATA_CHANNEL:
-            FillDataChannelParcel(datas, fdp);
-            break;
+            return FillDataChannelParcel(datas, fdp);
         case ISensorServiceIpcCode::COMMAND_DESTROY_SENSOR_CHANNEL:
         case ISensorServiceIpcCode::COMMAND_CREATE_SOCKET_CHANNEL:
         case ISensorServiceIpcCode::COMMAND_DESTROY_SOCKET_CHANNEL:
         case ISensorServiceIpcCode::COMMAND_TRANSFER_CLIENT_REMOTE_OBJECT:
         case ISensorServiceIpcCode::COMMAND_DESTROY_CLIENT_REMOTE_OBJECT:
-            FillRemoteObjectParcel(datas);
-            break;
+            return FillRemoteObjectParcel(datas);
         case ISensorServiceIpcCode::COMMAND_SUSPEND_SENSORS:
         case ISensorServiceIpcCode::COMMAND_RESUME_SENSORS:
         case ISensorServiceIpcCode::COMMAND_GET_ACTIVE_INFO_LIST:
-            FillPidParcel(datas, fdp);
-            break;
+            return FillPidParcel(datas, fdp);
         case ISensorServiceIpcCode::COMMAND_SET_DEVICE_STATUS:
-            datas.WriteUint32(fdp.ConsumeIntegral<uint32_t>());
-            break;
+            return datas.WriteUint32(fdp.ConsumeIntegral<uint32_t>());
         default:
-            break;
+            return true;
     }
 }
 
@@ -190,8 +185,12 @@ bool OnRemoteRequestStructuredFuzzTest(const uint8_t *data, size_t size)
         ISensorServiceIpcCode code = IPC_CODES[idx];
 
         MessageParcel datas;
-        datas.WriteInterfaceToken(SENSOR_INTERFACE_TOKEN);
-        FillParcelByCode(code, datas, fdp);
+        if (!datas.WriteInterfaceToken(SENSOR_INTERFACE_TOKEN)) {
+            continue;
+        }
+        if (!FillParcelByCode(code, datas, fdp)) {
+            continue;
+        }
         datas.RewindRead(REWIND_READ_POS);
 
         MessageParcel reply;

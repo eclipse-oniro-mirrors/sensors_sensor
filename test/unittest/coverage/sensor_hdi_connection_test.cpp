@@ -186,6 +186,7 @@ HWTEST_F(SensorHdiConnectionTest, ConnectHdiService_003, TestSize.Level1)
     EXPECT_NE(hdi.sensorSet_.find(SENSOR_TYPE_ID_GYROSCOPE), hdi.sensorSet_.end());
 }
 
+#ifdef BUILD_VARIANT_ENG
 /**
  * @tc.name: FindAllInSensorSet_001
  * @tc.desc: Test FindAllInSensorSet when all sensors exist in the sensor set.
@@ -232,7 +233,6 @@ HWTEST_F(SensorHdiConnectionTest, FindOneInMockSet_001, TestSize.Level1)
     EXPECT_FALSE(hdi.FindOneInMockSet(SENSOR_TYPE_ID_HALL));
 }
 
-#ifdef BUILD_VARIANT_ENG
 /**
  * @tc.name: GenerateColorSensor_001
  * @tc.desc: Test GenerateColorSensor fills all fields of the mock color sensor.

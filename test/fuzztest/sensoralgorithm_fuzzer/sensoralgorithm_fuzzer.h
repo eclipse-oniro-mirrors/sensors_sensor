@@ -1,6 +1,3 @@
-#ifndef SENSORALGORITHM_FUZZER_H
-#define SENSORALGORITHM_FUZZER_H
-
 /*
  * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,13 +13,9 @@
  * limitations under the License.
  */
 
-#include <cstdint>
-#include <unistd.h>
-#include <climits>
-#include <cstdio>
-#include <cstdlib>
-#include <fcntl.h>
+#ifndef SENSOR_ALGORITHM_FUZZER_H
+#define SENSOR_ALGORITHM_FUZZER_H
 
 #define FUZZ_PROJECT_NAME "sensoralgorithm_fuzzer"
 
-#endif // SENSORALGORITHM_FUZZER_H
+#endif // SENSOR_ALGORITHM_FUZZER_H

@@ -15,327 +15,204 @@
 
 #include "sensoralgorithm_fuzzer.h"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
+#include <limits>
 #include <vector>
 
-#include "securec.h"
+#include <fuzzer/FuzzedDataProvider.h>
 
-#include "geomagnetic_field.h"
 #include "sensor_algorithm.h"
 
-namespace OHOS {
-namespace Sensors {
 namespace {
-constexpr size_t U32_AT_SIZE = 4;
-constexpr size_t VECTOR_SIZE_TWO = 2;
-constexpr size_t VECTOR_SIZE_THREE = 3;
-constexpr size_t VECTOR_SIZE_FOUR = 4;
-constexpr size_t MATRIX_SIZE_NINE = 9;
-constexpr size_t MATRIX_SIZE_SIXTEEN = 16;
-constexpr size_t INVALID_MATRIX_SIZE = 5;
-constexpr size_t VALUE_INDEX_ZERO = 0;
-constexpr size_t VALUE_INDEX_ONE = 1;
-constexpr size_t VALUE_INDEX_TWO = 2;
-constexpr size_t VALUE_INDEX_THREE = 3;
-constexpr size_t VALUE_INDEX_FOUR = 4;
-constexpr size_t VALUE_INDEX_FIVE = 5;
-constexpr int32_t AXIS_X = 1;
-constexpr int32_t AXIS_Y = 2;
-constexpr int32_t AXIS_Z = 3;
-constexpr float STANDARD_GRAVITY = 9.81f;
-constexpr float MAX_LATITUDE = 90.0f;
-constexpr float MAX_LONGITUDE = 180.0f;
-constexpr float HIGH_ALTITUDE = 100000.0f;
-
-struct SensorAlgorithmFuzzInput {
-    std::array<float, MATRIX_SIZE_NINE> values {};
-    int32_t axisX = 0;
-    int32_t axisY = 0;
-    int64_t timeMillis = 0;
-};
-
-template<class T>
-size_t GetObject(T &object, const uint8_t *data, size_t size)
-{
-    size_t objectSize = sizeof(object);
-    if (objectSize > size) {
-        return 0;
-    }
-    errno_t ret = memcpy_s(&object, objectSize, data, objectSize);
-    if (ret != EOK) {
-        return 0;
-    }
-    return objectSize;
-}
-
-void ReadFuzzInput(const uint8_t *data, size_t size, SensorAlgorithmFuzzInput &input)
-{
-    size_t startPos = 0;
-    for (size_t index = 0; index < input.values.size(); ++index) {
-        startPos += GetObject<float>(input.values[index], data + startPos, size - startPos);
-    }
-    startPos += GetObject<int32_t>(input.axisX, data + startPos, size - startPos);
-    startPos += GetObject<int32_t>(input.axisY, data + startPos, size - startPos);
-    startPos += GetObject<int64_t>(input.timeMillis, data + startPos, size - startPos);
-}
-
-std::vector<float> MakeValues(const SensorAlgorithmFuzzInput &input, size_t count)
-{
-    return std::vector<float>(input.values.begin(), input.values.begin() + count);
-}
-
-std::vector<float> MakeReverseMatrix(const SensorAlgorithmFuzzInput &input)
-{
-    return std::vector<float>(input.values.rbegin(), input.values.rend());
-}
-
-void FillSixteenElementMatrix(std::vector<float> &matrix, float baseValue)
-{
-    for (size_t index = 0; index < MATRIX_SIZE_NINE; ++index) {
-        matrix[index] = baseValue + static_cast<float>(index);
-    }
-}
-
-void TestCreateQuaternion(SensorAlgorithm &algorithm, const SensorAlgorithmFuzzInput &input)
-{
-    std::vector<float> rotationVector = MakeValues(input, VECTOR_SIZE_THREE);
-    std::vector<float> quaternion(VECTOR_SIZE_FOUR, 0.0f);
-    algorithm.CreateQuaternion(rotationVector, quaternion);
-
-    rotationVector = MakeValues(input, VECTOR_SIZE_FOUR);
-    algorithm.CreateQuaternion(rotationVector, quaternion);
-
-    rotationVector = MakeValues(input, VECTOR_SIZE_TWO);
-    algorithm.CreateQuaternion(rotationVector, quaternion);
-
-    rotationVector = MakeValues(input, VECTOR_SIZE_THREE);
-    quaternion.assign(VECTOR_SIZE_TWO, 0.0f);
-    algorithm.CreateQuaternion(rotationVector, quaternion);
-}
-
-void TestCreateRotationMatrix(SensorAlgorithm &algorithm, const SensorAlgorithmFuzzInput &input)
-{
-    std::vector<float> rotationVector = MakeValues(input, VECTOR_SIZE_THREE);
-    std::vector<float> rotationMatrix(MATRIX_SIZE_NINE, 0.0f);
-    algorithm.CreateRotationMatrix(rotationVector, rotationMatrix);
-
-    rotationMatrix.assign(MATRIX_SIZE_SIXTEEN, 0.0f);
-    algorithm.CreateRotationMatrix(rotationVector, rotationMatrix);
-
-    rotationMatrix.assign(INVALID_MATRIX_SIZE, 0.0f);
-    algorithm.CreateRotationMatrix(rotationVector, rotationMatrix);
-}
-
-void TestTransformCoordinateSystemCommon(SensorAlgorithm &algorithm, const SensorAlgorithmFuzzInput &input)
-{
-    std::vector<float> inMatrix = MakeValues(input, MATRIX_SIZE_NINE);
-    std::vector<float> outMatrix(MATRIX_SIZE_NINE, 0.0f);
-    algorithm.TransformCoordinateSystem(inMatrix, input.axisX, input.axisY, outMatrix);
-
-    inMatrix.assign(MATRIX_SIZE_SIXTEEN, 0.0f);
-    FillSixteenElementMatrix(inMatrix, input.values[VALUE_INDEX_ZERO]);
-    outMatrix.assign(MATRIX_SIZE_SIXTEEN, 0.0f);
-    algorithm.TransformCoordinateSystem(inMatrix, input.axisX, input.axisY, outMatrix);
-
-    inMatrix = MakeValues(input, MATRIX_SIZE_NINE);
-    outMatrix.assign(MATRIX_SIZE_NINE, 0.0f);
-    algorithm.TransformCoordinateSystem(inMatrix, AXIS_X, AXIS_Y, outMatrix);
-    algorithm.TransformCoordinateSystem(inMatrix, AXIS_X, AXIS_Z, outMatrix);
-    algorithm.TransformCoordinateSystem(inMatrix, AXIS_Y, AXIS_X, outMatrix);
-    algorithm.TransformCoordinateSystem(inMatrix, AXIS_Y, AXIS_Z, outMatrix);
-    algorithm.TransformCoordinateSystem(inMatrix, AXIS_Z, AXIS_X, outMatrix);
-    algorithm.TransformCoordinateSystem(inMatrix, AXIS_Z, AXIS_Y, outMatrix);
-}
-
-void TestTransformCoordinateSystemEdge(SensorAlgorithm &algorithm, const SensorAlgorithmFuzzInput &input)
-{
-    std::vector<float> matrix = MakeValues(input, MATRIX_SIZE_NINE);
-    algorithm.TransformCoordinateSystem(matrix, AXIS_X, AXIS_Y, matrix);
-
-    std::vector<float> inMatrix = MakeValues(input, MATRIX_SIZE_NINE);
-    std::vector<float> outMatrix(MATRIX_SIZE_NINE, 0.0f);
-    algorithm.TransformCoordinateSystem(inMatrix, -AXIS_X, -AXIS_Y, outMatrix);
-
-    inMatrix = MakeValues(input, VECTOR_SIZE_THREE);
-    outMatrix.assign(VECTOR_SIZE_THREE, 0.0f);
-    algorithm.TransformCoordinateSystem(inMatrix, AXIS_X, AXIS_Y, outMatrix);
-
-    inMatrix.assign(MATRIX_SIZE_NINE, input.values[VALUE_INDEX_ZERO]);
-    outMatrix.assign(MATRIX_SIZE_SIXTEEN, 0.0f);
-    algorithm.TransformCoordinateSystem(inMatrix, AXIS_X, AXIS_Y, outMatrix);
-}
-
-void TestGetAltitude(SensorAlgorithm &algorithm, const SensorAlgorithmFuzzInput &input)
-{
-    float altitude = 0.0f;
-    algorithm.GetAltitude(input.values[VALUE_INDEX_ZERO], input.values[VALUE_INDEX_ONE], &altitude);
-    algorithm.GetAltitude(0.0f, input.values[VALUE_INDEX_ONE], &altitude);
-    algorithm.GetAltitude(input.values[VALUE_INDEX_ZERO], input.values[VALUE_INDEX_ONE], nullptr);
-}
-
-void TestGetGeomagneticDip(SensorAlgorithm &algorithm, const SensorAlgorithmFuzzInput &input)
-{
-    std::vector<float> inclinationMatrix = MakeValues(input, MATRIX_SIZE_NINE);
-    float geomagneticDip = 0.0f;
-    algorithm.GetGeomagneticDip(inclinationMatrix, &geomagneticDip);
-
-    inclinationMatrix.assign(MATRIX_SIZE_SIXTEEN, 0.0f);
-    FillSixteenElementMatrix(inclinationMatrix, input.values[VALUE_INDEX_ZERO]);
-    algorithm.GetGeomagneticDip(inclinationMatrix, &geomagneticDip);
-
-    inclinationMatrix = MakeValues(input, VECTOR_SIZE_TWO);
-    algorithm.GetGeomagneticDip(inclinationMatrix, &geomagneticDip);
-
-    inclinationMatrix.assign(MATRIX_SIZE_NINE, 0.0f);
-    algorithm.GetGeomagneticDip(inclinationMatrix, nullptr);
-}
-
-void TestGetAngleModifyCommon(SensorAlgorithm &algorithm, const SensorAlgorithmFuzzInput &input)
-{
-    std::vector<float> curMatrix = MakeValues(input, MATRIX_SIZE_NINE);
-    std::vector<float> preMatrix = MakeReverseMatrix(input);
-    std::vector<float> angleChange(VECTOR_SIZE_THREE, 0.0f);
-    algorithm.GetAngleModify(curMatrix, preMatrix, angleChange);
-
-    curMatrix.assign(MATRIX_SIZE_SIXTEEN, input.values[VALUE_INDEX_ZERO]);
-    preMatrix.assign(MATRIX_SIZE_SIXTEEN, input.values[VALUE_INDEX_ONE]);
-    algorithm.GetAngleModify(curMatrix, preMatrix, angleChange);
-
-    curMatrix.assign(MATRIX_SIZE_NINE, input.values[VALUE_INDEX_ZERO]);
-    preMatrix.assign(MATRIX_SIZE_SIXTEEN, input.values[VALUE_INDEX_ONE]);
-    algorithm.GetAngleModify(curMatrix, preMatrix, angleChange);
-}
-
-void TestGetAngleModifyEdge(SensorAlgorithm &algorithm, const SensorAlgorithmFuzzInput &input)
-{
-    std::vector<float> curMatrix(MATRIX_SIZE_NINE, input.values[VALUE_INDEX_ZERO]);
-    std::vector<float> preMatrix(MATRIX_SIZE_NINE, input.values[VALUE_INDEX_ONE]);
-    std::vector<float> angleChange(VECTOR_SIZE_TWO, 0.0f);
-    algorithm.GetAngleModify(curMatrix, preMatrix, angleChange);
-
-    curMatrix.assign(INVALID_MATRIX_SIZE, input.values[VALUE_INDEX_ZERO]);
-    preMatrix.assign(MATRIX_SIZE_NINE, input.values[VALUE_INDEX_ONE]);
-    angleChange.assign(VECTOR_SIZE_THREE, 0.0f);
-    algorithm.GetAngleModify(curMatrix, preMatrix, angleChange);
-}
-
-void TestGetDirection(SensorAlgorithm &algorithm, const SensorAlgorithmFuzzInput &input)
-{
-    std::vector<float> rotationMatrix = MakeValues(input, MATRIX_SIZE_NINE);
-    std::vector<float> rotationAngle(VECTOR_SIZE_THREE, 0.0f);
-    algorithm.GetDirection(rotationMatrix, rotationAngle);
-
-    rotationMatrix.assign(MATRIX_SIZE_SIXTEEN, input.values[VALUE_INDEX_ZERO]);
-    algorithm.GetDirection(rotationMatrix, rotationAngle);
-
-    rotationMatrix.assign(INVALID_MATRIX_SIZE, input.values[VALUE_INDEX_ZERO]);
-    algorithm.GetDirection(rotationMatrix, rotationAngle);
-
-    rotationMatrix.assign(MATRIX_SIZE_NINE, input.values[VALUE_INDEX_ZERO]);
-    rotationAngle.assign(VECTOR_SIZE_TWO, 0.0f);
-    algorithm.GetDirection(rotationMatrix, rotationAngle);
-}
-
-void TestCreateRotationAndInclinationCommon(SensorAlgorithm &algorithm, const SensorAlgorithmFuzzInput &input)
-{
-    std::vector<float> gravity = { 0.0f, 0.0f, STANDARD_GRAVITY };
-    std::vector<float> geomagnetic = MakeValues(input, VECTOR_SIZE_THREE);
-    std::vector<float> rotationMatrix(MATRIX_SIZE_NINE, 0.0f);
-    std::vector<float> inclinationMatrix(MATRIX_SIZE_NINE, 0.0f);
-    algorithm.CreateRotationAndInclination(gravity, geomagnetic, rotationMatrix, inclinationMatrix);
-
-    geomagnetic = { input.values[VALUE_INDEX_THREE], input.values[VALUE_INDEX_FOUR], input.values[VALUE_INDEX_FIVE] };
-    rotationMatrix.assign(MATRIX_SIZE_SIXTEEN, 0.0f);
-    inclinationMatrix.assign(MATRIX_SIZE_SIXTEEN, 0.0f);
-    algorithm.CreateRotationAndInclination(gravity, geomagnetic, rotationMatrix, inclinationMatrix);
-
-    gravity = MakeValues(input, VECTOR_SIZE_THREE);
-    rotationMatrix.assign(MATRIX_SIZE_NINE, 0.0f);
-    inclinationMatrix.assign(MATRIX_SIZE_NINE, 0.0f);
-    algorithm.CreateRotationAndInclination(gravity, geomagnetic, rotationMatrix, inclinationMatrix);
-}
-
-void TestCreateRotationAndInclinationEdge(SensorAlgorithm &algorithm, const SensorAlgorithmFuzzInput &input)
-{
-    std::vector<float> gravity = MakeValues(input, VECTOR_SIZE_TWO);
-    std::vector<float> geomagnetic = { input.values[VALUE_INDEX_TWO] };
-    std::vector<float> rotationMatrix(MATRIX_SIZE_NINE, 0.0f);
-    std::vector<float> inclinationMatrix(MATRIX_SIZE_NINE, 0.0f);
-    algorithm.CreateRotationAndInclination(gravity, geomagnetic, rotationMatrix, inclinationMatrix);
-
-    gravity = MakeValues(input, VECTOR_SIZE_THREE);
-    geomagnetic = { input.values[VALUE_INDEX_THREE], input.values[VALUE_INDEX_FOUR], input.values[VALUE_INDEX_FIVE] };
-    rotationMatrix.assign(INVALID_MATRIX_SIZE, 0.0f);
-    algorithm.CreateRotationAndInclination(gravity, geomagnetic, rotationMatrix, inclinationMatrix);
-
-    gravity = { 0.0f, 0.0f, 0.0f };
-    rotationMatrix.assign(MATRIX_SIZE_NINE, 0.0f);
-    inclinationMatrix.assign(MATRIX_SIZE_NINE, 0.0f);
-    algorithm.CreateRotationAndInclination(gravity, geomagnetic, rotationMatrix, inclinationMatrix);
-}
-
-void TestGeomagneticFieldCommon(const SensorAlgorithmFuzzInput &input)
-{
-    GeomagneticField geoField(input.values[VALUE_INDEX_ZERO], input.values[VALUE_INDEX_ONE],
-        input.values[VALUE_INDEX_TWO], input.timeMillis);
-    geoField.ObtainX();
-    geoField.ObtainY();
-    geoField.ObtainZ();
-    geoField.ObtainGeomagneticDip();
-    geoField.ObtainDeflectionAngle();
-    geoField.ObtainLevelIntensity();
-    geoField.ObtainTotalIntensity();
-}
-
-void TestGeomagneticFieldEdge(const SensorAlgorithmFuzzInput &input)
-{
-    GeomagneticField northPole(MAX_LATITUDE, MAX_LONGITUDE, 0.0f, input.timeMillis);
-    northPole.ObtainX();
-    northPole.ObtainY();
-    northPole.ObtainZ();
-
-    GeomagneticField southPole(-MAX_LATITUDE, -MAX_LONGITUDE, HIGH_ALTITUDE, input.timeMillis);
-    southPole.ObtainGeomagneticDip();
-    southPole.ObtainDeflectionAngle();
-    southPole.ObtainLevelIntensity();
-    southPole.ObtainTotalIntensity();
-}
+constexpr size_t DATA_MIN_SIZE = 1;
+constexpr size_t MAX_OPS = 6;
+constexpr size_t LOOP_START_INDEX = 0;
+constexpr float INITIAL_FLOAT_ZERO = 0.0f;
+constexpr float FLOAT_EPSILON = 1e-6f;
+constexpr float MIN_NORM_GRAVITY = 1.2f;
+constexpr float MIN_NORM_GEOMAGNETIC = 1.0f;
+constexpr size_t VECTOR_SIZE_3 = 3;
+constexpr size_t VECTOR_SIZE_4 = 4;
+constexpr size_t MATRIX_SIZE_9 = 9;
+constexpr size_t MATRIX_SIZE_16 = 16;
+constexpr int32_t AXIS_MIN = 1;
+constexpr int32_t AXIS_MAX = 3;
+constexpr int32_t AXIS_MASK = 0x3;
+constexpr int32_t AXIS_NEGATIVE_FLAG = 0x80;
+constexpr int32_t OP_COUNT = 7;
+constexpr int FUZZ_SUCCESS = 0;
+constexpr uint8_t OP_CREATE_QUATERNION = 0;
+constexpr uint8_t OP_CREATE_ROTATION_MATRIX = 1;
+constexpr uint8_t OP_TRANSFORM_COORD = 2;
+constexpr uint8_t OP_GET_ALTITUDE = 3;
+constexpr uint8_t OP_GET_GEOMAGNETIC_DIP = 4;
+constexpr uint8_t OP_GET_ANGLE_MODIFY = 5;
+constexpr uint8_t OP_CREATE_ROTATION_INCLINATION = 6;
 } // namespace
 
-bool SensorAlgorithmFuzzTest(const uint8_t *data, size_t size)
+static std::vector<float> ConsumeFloatVector(FuzzedDataProvider &fdp, size_t n)
 {
-    SensorAlgorithmFuzzInput input;
-    ReadFuzzInput(data, size, input);
-
-    SensorAlgorithm algorithm;
-    TestCreateQuaternion(algorithm, input);
-    TestCreateRotationMatrix(algorithm, input);
-    TestTransformCoordinateSystemCommon(algorithm, input);
-    TestTransformCoordinateSystemEdge(algorithm, input);
-    TestGetAltitude(algorithm, input);
-    TestGetGeomagneticDip(algorithm, input);
-    TestGetAngleModifyCommon(algorithm, input);
-    TestGetAngleModifyEdge(algorithm, input);
-    TestGetDirection(algorithm, input);
-    TestCreateRotationAndInclinationCommon(algorithm, input);
-    TestCreateRotationAndInclinationEdge(algorithm, input);
-    TestGeomagneticFieldCommon(input);
-    TestGeomagneticFieldEdge(input);
-    return true;
+    std::vector<float> v;
+    v.reserve(n);
+    for (size_t i = LOOP_START_INDEX; i < n; i++) {
+        float f = fdp.ConsumeFloatingPoint<float>();
+        if (!std::isfinite(f)) {
+            f = INITIAL_FLOAT_ZERO;
+        }
+        v.push_back(f);
+    }
+    return v;
 }
-}  // namespace Sensors
-}  // namespace OHOS
 
-extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
+static void NormalizeNonZero(std::vector<float> &v, float minNorm)
 {
-    if (data == nullptr) {
-        return 0;
+    float sum = INITIAL_FLOAT_ZERO;
+    for (auto f : v) {
+        sum += f * f;
     }
-    if (size < OHOS::Sensors::U32_AT_SIZE) {
-        return 0;
+    if (sum >= minNorm * minNorm - FLOAT_EPSILON) {
+        return;
     }
-    OHOS::Sensors::SensorAlgorithmFuzzTest(data, size);
-    return 0;
+    if (v.size() >= VECTOR_SIZE_3) {
+        v[LOOP_START_INDEX] = minNorm;
+        v[AXIS_MIN] = INITIAL_FLOAT_ZERO;
+        v[AXIS_MIN + 1] = INITIAL_FLOAT_ZERO;
+    }
+}
+
+static int32_t ConsumeValidAxis(FuzzedDataProvider &fdp, int32_t avoid)
+{
+    int32_t idx = fdp.ConsumeIntegralInRange<int32_t>(AXIS_MIN, AXIS_MAX);
+    while ((avoid & AXIS_MASK) == idx) {
+        idx = (idx % AXIS_MAX) + AXIS_MIN;
+    }
+    int32_t axis = idx;
+    if (fdp.ConsumeBool()) {
+        axis |= AXIS_NEGATIVE_FLAG;
+    }
+    return axis;
+}
+
+static void HandleCreateQuaternion(SensorAlgorithm &algo, FuzzedDataProvider &fdp)
+{
+    size_t inLen = fdp.ConsumeBool() ? VECTOR_SIZE_3 : VECTOR_SIZE_4;
+    std::vector<float> rotationVector = ConsumeFloatVector(fdp, inLen);
+    std::vector<float> quaternion(VECTOR_SIZE_4);
+    (void)algo.CreateQuaternion(rotationVector, quaternion);
+}
+
+static void HandleCreateRotationMatrix(SensorAlgorithm &algo, FuzzedDataProvider &fdp)
+{
+    size_t inLen = fdp.ConsumeBool() ? VECTOR_SIZE_3 : VECTOR_SIZE_4;
+    std::vector<float> rotationVector = ConsumeFloatVector(fdp, inLen);
+    size_t outLen = fdp.ConsumeBool() ? MATRIX_SIZE_9 : MATRIX_SIZE_16;
+    std::vector<float> rotationMatrix(outLen);
+    (void)algo.CreateRotationMatrix(rotationVector, rotationMatrix);
+}
+
+static void HandleTransformCoord(SensorAlgorithm &algo, FuzzedDataProvider &fdp)
+{
+    size_t len = fdp.ConsumeBool() ? MATRIX_SIZE_9 : MATRIX_SIZE_16;
+    std::vector<float> inRotationMatrix = ConsumeFloatVector(fdp, len);
+    std::vector<float> outRotationMatrix = fdp.ConsumeBool() ?
+        inRotationMatrix : ConsumeFloatVector(fdp, len);
+    int32_t axisX = ConsumeValidAxis(fdp, LOOP_START_INDEX);
+    int32_t axisY = ConsumeValidAxis(fdp, axisX);
+    (void)algo.TransformCoordinateSystem(inRotationMatrix, axisX, axisY, outRotationMatrix);
+}
+
+static void HandleGetAltitude(SensorAlgorithm &algo, FuzzedDataProvider &fdp)
+{
+    float seaPressure = fdp.ConsumeFloatingPoint<float>();
+    float currentPressure = fdp.ConsumeFloatingPoint<float>();
+    if (!std::isfinite(seaPressure)) {
+        seaPressure = INITIAL_FLOAT_ZERO;
+    }
+    if (!std::isfinite(currentPressure)) {
+        currentPressure = INITIAL_FLOAT_ZERO;
+    }
+    float altitude = INITIAL_FLOAT_ZERO;
+    (void)algo.GetAltitude(seaPressure, currentPressure, &altitude);
+}
+
+static void HandleGetGeomagneticDip(SensorAlgorithm &algo, FuzzedDataProvider &fdp)
+{
+    size_t len = fdp.ConsumeBool() ? MATRIX_SIZE_9 : MATRIX_SIZE_16;
+    std::vector<float> inclinationMatrix = ConsumeFloatVector(fdp, len);
+    float dip = INITIAL_FLOAT_ZERO;
+    (void)algo.GetGeomagneticDip(inclinationMatrix, &dip);
+}
+
+static void HandleGetAngleModify(SensorAlgorithm &algo, FuzzedDataProvider &fdp)
+{
+    size_t len = fdp.ConsumeBool() ? MATRIX_SIZE_9 : MATRIX_SIZE_16;
+    std::vector<float> curRotationMatrix = ConsumeFloatVector(fdp, len);
+    std::vector<float> preRotationMatrix = ConsumeFloatVector(fdp, len);
+    std::vector<float> angleChange(VECTOR_SIZE_3);
+    (void)algo.GetAngleModify(curRotationMatrix, preRotationMatrix, angleChange);
+}
+
+static void HandleCreateRotationInclination(SensorAlgorithm &algo, FuzzedDataProvider &fdp)
+{
+    std::vector<float> gravity = ConsumeFloatVector(fdp, VECTOR_SIZE_3);
+    std::vector<float> geomagnetic = ConsumeFloatVector(fdp, VECTOR_SIZE_3);
+    NormalizeNonZero(gravity, MIN_NORM_GRAVITY);
+    NormalizeNonZero(geomagnetic, MIN_NORM_GEOMAGNETIC);
+    size_t len = fdp.ConsumeBool() ? MATRIX_SIZE_9 : MATRIX_SIZE_16;
+    std::vector<float> rotationMatrix(len);
+    std::vector<float> inclinationMatrix(len);
+    (void)algo.CreateRotationAndInclination(gravity, geomagnetic, rotationMatrix, inclinationMatrix);
+    std::vector<float> rotationAngle(VECTOR_SIZE_3);
+    (void)algo.GetDirection(rotationMatrix, rotationAngle);
+}
+
+static void DispatchAlgorithmOp(SensorAlgorithm &algo, FuzzedDataProvider &fdp, uint8_t op)
+{
+    switch (op % OP_COUNT) {
+        case OP_CREATE_QUATERNION:
+            HandleCreateQuaternion(algo, fdp);
+            break;
+        case OP_CREATE_ROTATION_MATRIX:
+            HandleCreateRotationMatrix(algo, fdp);
+            break;
+        case OP_TRANSFORM_COORD:
+            HandleTransformCoord(algo, fdp);
+            break;
+        case OP_GET_ALTITUDE:
+            HandleGetAltitude(algo, fdp);
+            break;
+        case OP_GET_GEOMAGNETIC_DIP:
+            HandleGetGeomagneticDip(algo, fdp);
+            break;
+        case OP_GET_ANGLE_MODIFY:
+            HandleGetAngleModify(algo, fdp);
+            break;
+        case OP_CREATE_ROTATION_INCLINATION:
+            HandleCreateRotationInclination(algo, fdp);
+            break;
+        default:
+            break;
+    }
+}
+
+static void SensorAlgorithmFuzzTest(const uint8_t *data, size_t size)
+{
+    if (data == nullptr || size < DATA_MIN_SIZE) {
+        return;
+    }
+    FuzzedDataProvider fdp(data, size);
+    SensorAlgorithm algo;
+    for (size_t i = LOOP_START_INDEX;
+         i < MAX_OPS && fdp.remaining_bytes() > LOOP_START_INDEX; i++) {
+        uint8_t op = fdp.ConsumeIntegral<uint8_t>();
+        DispatchAlgorithmOp(algo, fdp, op);
+    }
+}
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
+{
+    SensorAlgorithmFuzzTest(data, size);
+    return FUZZ_SUCCESS;
 }

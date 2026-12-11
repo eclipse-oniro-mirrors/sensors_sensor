@@ -64,7 +64,7 @@ std::set<RecordSensorCallback> SensorAgentProxy::GetSubscribeUserCallback(const 
     for (const auto &it : iter->second) {
         auto ret = callback.insert(it->callback);
         if (!ret.second) {
-            SEN_HILOGE("callback insert fail");
+            SEN_HILOGD("callback insert fail");
         }
     }
     return callback;

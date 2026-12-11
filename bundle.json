@@ -110,7 +110,8 @@
         "//base/sensors/sensor/test/fuzztest/sensorpowerpolicy_fuzzer:fuzztest",
         "//base/sensors/sensor/test/fuzztest/sensorbasicdatachannel_fuzzer:fuzztest",
         "//base/sensors/sensor/test/fuzztest/sensorshakecontrol_fuzzer:fuzztest",
-        "//base/sensors/sensor/test/fuzztest/sensormanager_fuzzer:fuzztest"
+        "//base/sensors/sensor/test/fuzztest/sensormanager_fuzzer:fuzztest",
+        "//base/sensors/sensor/test/fuzztest/sensorparcel_fuzzer:fuzztest"
       ]
     }
   }

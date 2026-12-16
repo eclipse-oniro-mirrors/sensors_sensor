@@ -9,6 +9,7 @@
 | 目录分层、模块职责、入口文件 | docs/code-map.md | frameworks/services/utils/vibration_convert |
 | 编译命令、产物路径、测试 target | docs/build-test.md | hb build、sensor_target、SA 3601 |
 | 约束、反模式、依赖禁忌 | docs/constraints.md | 权限校验、四元组、memcpy_s |
+| Taihe 接口层修改（可选字段固定写法） | docs/constraints.md §Taihe接口层 | Optional\<T\>、optional_view、has_value、std::in_place_t |
 | 传感器订阅/取消/数据回调（on/once/off） | docs/api/js-napi.md | SensorDescription四元组、g_onCallbackInfos、EmitUvEventLoop |
 | Native API / C API（C/C++） | docs/api/native-api.md | sensor_agent.h、oh_sensor.h、GetAllSensors |
 | IPC 接口定义与 Proxy/Stub | docs/architecture/ipc-design.md | ISensorService.idl、Proxy-Stub、TransferDataChannel |
@@ -50,3 +51,6 @@
 | g_systemApiSensorCall | 系统API传感器限制集合，定义在 services/src/sensor_service.cpp，包含 SENSOR_TYPE_ID_COLOR/SAR/HEADPOSTURE，非系统应用访问时返回 NON_SYSTEM_API(202) |
 | IsSystemCalling | 系统调用判断，TOKEN_NATIVE 视为系统调用，系统应用通过 TokenIdKit 判断 |
 | NON_SYSTEM_API | 错误码 202，非系统应用调用系统API传感器时返回 |
+| Optional\<T\> | Taihe IDL 可选类型唯一写法，表示值可能存在或不存在，禁止写成 `T?` 或 `T \| null`（详见 docs/constraints.md §Taihe接口层） |
+| taihe::optional_view\<T\> | Taihe 运行时借用视图，读取可选参数的固定形参类型；`value()` 空时抛异常，须先 `has_value()` |
+| taihe::optional\<T\> | Taihe 运行时持有类型，构造可选字段的固定类型，原位构造 `taihe::optional<T>(std::in_place_t{}, value)` |

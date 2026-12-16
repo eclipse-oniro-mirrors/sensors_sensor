@@ -47,6 +47,59 @@
 - V3.0 为主路径（`hdi_connection/hardware/`），V1.0 为旧设备兜底（`hdi_connection/adapter/`）
 - V3.1 目前不涉及切换；新功能涉及 HDI 时由 HDI 侧一起修改，不单独在 sensor 仓改 HDI 接口
 
+### Taihe 接口层 — 可选字段固定写法
+- 涉及接口层修改时，需同步修改 `frameworks/ets/taihe/`（IDL + impl 两处）
+- 新增/修改 taihe 代码遇到**可选字段**时，必须使用以下固定写法，不可自创变体：
+
+**IDL 声明（`frameworks/ets/taihe/idl/ohos.sensor.taihe`）**
+
+可选类型只有 `Optional<T>`（`T` 为任意非空类型），字段、参数一律写成 `Optional<T>`，禁止 `T?`、`T | null` 等写法：
+
+```taihe
+// 结构体可选字段（例：Sensor 结构）
+sensorIndex: Optional<i32>;
+deviceName: Optional<String>;
+isMockSensor: Optional<bool>;
+// 嵌套结构体可选（例：Options）
+sensorInfoParam: Optional<SensorInfoParam>;
+// 函数可选参数（例：on 系列传 options、off 系列传 opq）
+function OnAccelerometerChange(f: (info: AccelerometerResponse) => void,
+    @sts_last opq: Opaque, options: Optional<Options>);
+function OffAccelerometerChange(sensorInfoParam: Optional<SensorInfoParam>,
+    opq: Optional<@sts_type("Function1<AccelerometerResponse, void>") Opaque>);
+```
+- JSDoc 注释 `@type { Optional<i32> }` 必须与声明保持一致
+- `@sts_last` 修饰的 Opaque 参数表示 JS 侧回调句柄，不写成 Optional
+
+**C++ 实现（`frameworks/ets/taihe/author/src/ohos.sensor.impl.cpp`）**
+
+1) **读取**可选参数：函数形参固定用 `taihe::optional_view<T>`（借用视图，不持有对象），逐层 `has_value()` 判断后再 `.value()` 取值：
+
+```cpp
+void OnCommon(int32_t sensorTypeId, callbackType cb, uintptr_t opq,
+    optional_view<Options> options)
+{
+    if (options.has_value() && options.value().sensorInfoParam.has_value()) {
+        const auto &param = options.value().sensorInfoParam.value();
+        if (param.deviceId.has_value()) {
+            sensorDesc.deviceId = param.deviceId.value();
+        }
+    }
+}
+```
+
+2) **构造**可选字段（返回值/回调数据）：固定用 `taihe::optional<T>(std::in_place_t{}, value)` 原位构造：
+
+```cpp
+LightResponse responseData = {
+    .intensity = std::get<double>(data["intensity"]),
+    .colorTemperature = taihe::optional<double>(std::in_place_t{},
+        std::get<double>(data["colorTemperature"])),
+};
+```
+
+3) 转 native 结构时可用三元 + 默认值：`x = p.has_value() ? p.value() : 默认值;`
+
 ## 反模式
 
 | 反模式 | 正确做法 |
@@ -59,6 +112,9 @@
 | 在 HDI 回调线程直接处理数据 | 应通过 `SensorDataProcesser` 过滤/转换后再投递 |
 | 直接 `memcpy` 传感器数据 | 使用 `memcpy_s` 安全拷贝 |
 | 修改 `SensorDescriptionIPC` 字段顺序而不更新 IDL | IDL（`ISensorService.idl`）是 IPC 契约，字段顺序必须一致 |
+| taihe 可选字段写成 `T?` / `T | null` / `std::optional` 等自创写法 | IDL 固定用 `Optional<T>`，impl 固定用 `taihe::optional_view`（读）/ `taihe::optional`（构造） |
+| taihe 可选值不判 `has_value()` 直接 `.value()` | 空值调用 `.value()` 抛 `runtime_error`，必须先 `has_value()` 判断 |
+| taihe 构造可选字段省略 `std::in_place_t{}` 或用已废弃的 `make()` | 固定用 `taihe::optional<T>(std::in_place_t{}, value)` |
 
 ## 依赖禁忌
 
@@ -107,3 +163,11 @@
   auto res = std::from_chars(str.data(), str.data() + str.size(), value);
   if (res.ec != std::errc()) { /* 解析失败处理 */ }
   ```
+
+### 7. Taihe 可选字段 — 必须使用固定写法
+- 新增/修改 taihe 代码（`frameworks/ets/taihe/`）遇到可选字段时，写法固定，违反即不可合入：
+  - IDL 声明：`fieldName: Optional<T>;`，禁止 `T?`、`T | null` 等变体写法
+  - impl 读取：形参用 `taihe::optional_view<T>`，先 `has_value()` 再 `.value()`
+  - impl 构造：`taihe::optional<T>(std::in_place_t{}, value)` 原位构造
+- 禁止用 `std::optional`、裸指针或已废弃的 `taihe::optional<T>::make()` 替代
+- 详细写法与示例见本文档「Taihe 接口层 — 可选字段固定写法」一节

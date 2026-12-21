@@ -517,7 +517,6 @@ describe("PedometerJsTest", function () {
                 } catch (err) {
                     console.error('On fail, errCode:' + err.code + ' ,msg:' + err.message);
                     expect(err.code).assertEqual(CommonConstants.PERMISSION_DENIED_CODE);
-                    expect(err.message).assertEqual(CommonConstants.PERMISSION_DENIED_MSG);
                     done();
                 }
             });

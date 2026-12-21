@@ -49,6 +49,7 @@ constexpr int32_t INPUT_ERROR = 202;
 constexpr float BODY_STATE_EXCEPT = 1.0f;
 constexpr float THRESHOLD = 0.000001f;
 constexpr uint32_t COMPATIBILITY_CHANGE_VERSION_API12 = 12;
+constexpr int32_t ARGC_NUM_ONE = 1;
 constexpr int32_t ARGC_NUM_TWO = 2;
 constexpr int32_t ARGC_NUM_THREE = 3;
 constexpr int32_t ARGS_NUM_TWO = 2;
@@ -417,11 +418,16 @@ static napi_value Once(napi_env env, napi_callback_info info)
     napi_value thisVar = nullptr;
     napi_status status = napi_get_cb_info(env, info, &argc, args, &thisVar, nullptr);
     if (status != napi_ok || argc < 2) {
-        ThrowErr(env, PARAMETER_ERROR, "napi_get_cb_info fail or number of parameter invalid");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParameterCount(ARGC_NUM_TWO, argc));
         return nullptr;
     }
-    if ((!IsMatchType(env, args[0], napi_number)) || (!IsMatchType(env, args[1], napi_function))) {
-        ThrowErr(env, PARAMETER_ERROR, "Wrong argument type");
+    if (!IsMatchType(env, args[0], napi_number)) {
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParamType(0, "number", GetNapiTypeName(env, args[0])));
+        return nullptr;
+    }
+    if (!IsMatchType(env, args[1], napi_function)) {
+        ThrowErr(env, PARAMETER_ERROR,
+            SensorError::ParamType(ARGC_NUM_ONE, "function", GetNapiTypeName(env, args[1])));
         return nullptr;
     }
     int32_t sensorType = INVALID_SENSOR_TYPE;
@@ -638,14 +644,19 @@ static napi_value On(napi_env env, napi_callback_info info)
     napi_value thisVar = nullptr;
     napi_status status = napi_get_cb_info(env, info, &argc, args, &thisVar, nullptr);
     if (status != napi_ok || argc < 2) {
-        ThrowErr(env, PARAMETER_ERROR, "napi_get_cb_info fail or number of parameter invalid");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParameterCount(ARGC_NUM_TWO, argc));
         return nullptr;
     }
     if (IsMatchType(env, args[0], napi_string) && IsMatchType(env, args[1], napi_function)) {
         return OnPlugSensor(env, args[0], args[1]);
     }
-    if ((!IsMatchType(env, args[0], napi_number)) || (!IsMatchType(env, args[1], napi_function))) {
-        ThrowErr(env, PARAMETER_ERROR, "Wrong argument type");
+    if (!IsMatchType(env, args[0], napi_number)) {
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParamType(0, "number", GetNapiTypeName(env, args[0])));
+        return nullptr;
+    }
+    if (!IsMatchType(env, args[1], napi_function)) {
+        ThrowErr(env, PARAMETER_ERROR,
+            SensorError::ParamType(ARGC_NUM_ONE, "function", GetNapiTypeName(env, args[1])));
         return nullptr;
     }
     SensorDescription sensorDesc;
@@ -744,7 +755,8 @@ static napi_value OffPlugSensor(napi_env env, size_t argc, const napi_value type
     } else if (IsMatchType(env, callback, napi_function)) {
         subscribeSize = RemovePlugCallback(env, callback);
     } else {
-        ThrowErr(env, PARAMETER_ERROR, "Wrong argument type, args[1] should is napi_function");
+        ThrowErr(env, PARAMETER_ERROR,
+            SensorError::ParamType(ARGC_NUM_ONE, "function", GetNapiTypeName(env, callback)));
         return nullptr;
     }
     if (subscribeSize > DEFAULT_SUBSCRIBE_SIZE) {
@@ -878,7 +890,7 @@ static napi_value Off(napi_env env, napi_callback_info info)
     napi_value thisVar = nullptr;
     napi_status status = napi_get_cb_info(env, info, &argc, args, &thisVar, nullptr);
     if (status != napi_ok || argc < 1) {
-        ThrowErr(env, PARAMETER_ERROR, "napi_get_cb_info fail or number of parameter invalid");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParameterCount(ARGC_NUM_ONE, argc));
         return nullptr;
     }
     if (IsMatchType(env, args[0], napi_string)) {
@@ -886,7 +898,7 @@ static napi_value Off(napi_env env, napi_callback_info info)
     }
     SensorDescription sensorDesc;
     if (!GetSensorType(env, args[0], sensorDesc)) {
-        ThrowErr(env, PARAMETER_ERROR, "Wrong argument type or get number fail");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParamType(0, "number", GetNapiTypeName(env, args[0])));
         return nullptr;
     }
     napi_value args_tmp = args[1];
@@ -906,7 +918,8 @@ static napi_value Off(napi_env env, napi_callback_info info)
     } else if (IsMatchType(env, args_tmp, napi_function)) {
         subscribeSize = RemoveCallback(env, sensorDesc, args_tmp);
     } else {
-        ThrowErr(env, PARAMETER_ERROR, "Wrong argument type, args[2] should is napi_function");
+        ThrowErr(env, PARAMETER_ERROR,
+            SensorError::ParamType(ARGC_NUM_TWO, "function", GetNapiTypeName(env, args_tmp)));
         return nullptr;
     }
     if (CheckSystemSubscribe(sensorDesc) || (subscribeSize > DEFAULT_SUBSCRIBE_SIZE)) {
@@ -1490,12 +1503,12 @@ static napi_value GetSingleSensor(napi_env env, napi_callback_info info)
     napi_value thisVar = nullptr;
     napi_status status = napi_get_cb_info(env, info, &argc, args, &thisVar, nullptr);
     if (status != napi_ok || argc < 1) {
-        ThrowErr(env, PARAMETER_ERROR, "napi_get_cb_info fail or number of parameter invalid");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParameterCount(ARGC_NUM_ONE, argc));
         return nullptr;
     }
     int32_t sensorTypeId = INVALID_SENSOR_TYPE;
     if (!GetNativeInt32(env, args[0], sensorTypeId)) {
-        ThrowErr(env, PARAMETER_ERROR, "Wrong argument type, get number fail");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParamType(0, "number", GetNapiTypeName(env, args[0])));
         return nullptr;
     }
     int32_t deviceId = DEFAULT_DEVICE_ID;
@@ -1554,12 +1567,12 @@ static napi_value GetSingleSensorSync(napi_env env, napi_callback_info info)
         return result;
     }
     if (argc == 0) {
-        ThrowErr(env, PARAMETER_ERROR, "Number of parameter invalid");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParameterCount(ARGC_NUM_ONE, argc));
         return result;
     }
     int32_t sensorTypeId = INVALID_SENSOR_TYPE;
     if (!GetNativeInt32(env, args[0], sensorTypeId)) {
-        ThrowErr(env, PARAMETER_ERROR, "Wrong argument type, get number fail");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParamType(0, "number", GetNapiTypeName(env, args[0])));
         return result;
     }
     int32_t deviceId = DEFAULT_DEVICE_ID;
@@ -1764,11 +1777,11 @@ napi_value Subscribe(napi_env env, napi_callback_info info, int32_t sensorTypeId
     napi_value thisVar = nullptr;
     napi_status status = napi_get_cb_info(env, info, &argc, args, &thisVar, nullptr);
     if (status != napi_ok || argc < 1) {
-        ThrowErr(env, PARAMETER_ERROR, "napi_get_cb_info fail or number of parameter invalid");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParameterCount(ARGC_NUM_ONE, argc));
         return nullptr;
     }
     if (!IsMatchType(env, args[0], napi_object)) {
-        ThrowErr(env, PARAMETER_ERROR, "Wrong argument type, should be object");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParamType(0, "object", GetNapiTypeName(env, args[0])));
         return nullptr;
     }
     string interval = "normal";
@@ -1861,11 +1874,11 @@ napi_value GetBodyState(napi_env env, napi_callback_info info)
     napi_value thisVar = nullptr;
     napi_status status = napi_get_cb_info(env, info, &argc, args, &thisVar, nullptr);
     if (status != napi_ok || argc < 1) {
-        ThrowErr(env, PARAMETER_ERROR, "napi_get_cb_info fail or number of parameter invalid");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParameterCount(ARGC_NUM_ONE, argc));
         return nullptr;
     }
     if (!IsMatchType(env, args[0], napi_object)) {
-        ThrowErr(env, PARAMETER_ERROR, "Wrong argument type, should be object");
+        ThrowErr(env, PARAMETER_ERROR, SensorError::ParamType(0, "object", GetNapiTypeName(env, args[0])));
         return nullptr;
     }
     sptr<AsyncCallbackInfo> asyncCallbackInfo = new (std::nothrow) AsyncCallbackInfo(env, GET_BODY_STATE);

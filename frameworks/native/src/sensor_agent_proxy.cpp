@@ -652,6 +652,8 @@ int32_t ConvertActiveInfos(const std::vector<ActiveInfo> &activeInfoList)
         curActiveInfo->sensorId = activeInfoList[i].GetSensorId();
         curActiveInfo->samplingPeriodNs = activeInfoList[i].GetSamplingPeriodNs();
         curActiveInfo->maxReportDelayNs = activeInfoList[i].GetMaxReportDelayNs();
+        curActiveInfo->deviceId = activeInfoList[i].GetDeviceId();
+        curActiveInfo->sensorTypeId = activeInfoList[i].GetSensorTypeId();
     }
     return ERR_OK;
 }

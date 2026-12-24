@@ -16,6 +16,7 @@
 #define SENSOR_NAPI_ERROR_H
 
 #include <map>
+#include <string>
 
 #include "napi/native_api.h"
 #include "napi/native_node_api.h"
@@ -24,10 +25,24 @@
 
 namespace OHOS {
 namespace Sensors {
+namespace SensorError {
+constexpr char PARAMETER_PREFIX[] = "Parameter error. ";
+
+inline std::string ParameterCount(int32_t expected, size_t actual)
+{
+    return "Incorrect parameter count. Expected: " + std::to_string(expected) + ", Actual: " + std::to_string(actual);
+}
+
+inline std::string ParamType(int32_t index, const std::string &expected, const std::string &actual)
+{
+    return "Param[" + std::to_string(index) + "] type mismatch. Expected: " + expected + ", Actual: " + actual;
+}
+} // namespace SensorError
+
 const std::map<int32_t, std::string> ERROR_MESSAGES = {
     {SERVICE_EXCEPTION,  "Service exception.Possible causes:"
         "1. Sensor hdf service exception;2. Sensor service ipc exception;3. Sensor data channel exception."},
-    {PERMISSION_DENIED,  "Permission denied."},
+    {PERMISSION_DENIED,  "Permission verification failed."},
     {PARAMETER_ERROR,  "The parameter invalid."},
     {SENSOR_NO_SUPPORT,  "The sensor is not supported by the device."},
     {NON_SYSTEM_API,  "Non-system api."},
@@ -36,6 +51,7 @@ const std::map<int32_t, std::string> ERROR_MESSAGES = {
 napi_value CreateBusinessError(const napi_env &env, const int32_t errCode, const std::string &errMessage);
 void ThrowErr(const napi_env &env, const int32_t errCode, const std::string &printMsg);
 std::optional<std::string> GetNapiError(int32_t errorCode);
+const char *GetNapiTypeName(const napi_env &env, const napi_value &value);
 } // namespace Sensors
 } // namespace OHOS
 #endif // SENSOR_NAPI_ERROR_H

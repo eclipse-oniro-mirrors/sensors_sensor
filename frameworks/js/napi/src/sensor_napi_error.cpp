@@ -46,7 +46,8 @@ std::optional<std::string> GetNapiError(int32_t errorCode)
 void ThrowErr(const napi_env &env, const int32_t errCode, const std::string &printMsg)
 {
     SEN_HILOGE("Message:%{public}s, code:%{public}d", printMsg.c_str(), errCode);
-    auto msg = GetNapiError(errCode);
+    auto msg = (errCode == PARAMETER_ERROR ?
+        std::optional<std::string>(SensorError::PARAMETER_PREFIX + printMsg) : GetNapiError(errCode));
     if (!msg) {
         SEN_HILOGE("ErrCode:%{public}d is invalid", errCode);
         return;
@@ -60,6 +61,29 @@ void ThrowErr(const napi_env &env, const int32_t errCode, const std::string &pri
     napi_value error = CreateBusinessError(env, errCode, msg.value());
     napi_throw(env, error);
     napi_close_handle_scope(env, scope);
+}
+
+const char *GetNapiTypeName(const napi_env &env, const napi_value &value)
+{
+    napi_valuetype type = napi_undefined;
+    if (napi_typeof(env, value, &type) != napi_ok) {
+        SEN_HILOGE("napi_typeof fail");
+        return "unknown";
+    }
+    static const std::map<napi_valuetype, const char *> typeNames = {
+        { napi_undefined, "undefined" },
+        { napi_null, "null" },
+        { napi_boolean, "boolean" },
+        { napi_number, "number" },
+        { napi_string, "string" },
+        { napi_symbol, "symbol" },
+        { napi_object, "object" },
+        { napi_function, "function" },
+        { napi_external, "external" },
+        { napi_bigint, "bigint" },
+    };
+    auto iter = typeNames.find(type);
+    return iter != typeNames.end() ? iter->second : "unknown";
 }
 } // namespace Sensors
 } // namespace OHOS

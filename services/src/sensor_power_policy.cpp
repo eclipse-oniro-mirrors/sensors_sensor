@@ -240,7 +240,8 @@ void SensorPowerPolicy::ReportActiveInfo(const ActiveInfo &activeInfo,
     }
     NetPacket pkt(MessageId::ACTIVE_INFO);
     pkt << activeInfo.GetPid() << activeInfo.GetSensorId() <<
-        activeInfo.GetSamplingPeriodNs() << activeInfo.GetMaxReportDelayNs();
+        activeInfo.GetSamplingPeriodNs() << activeInfo.GetMaxReportDelayNs() <<
+        activeInfo.GetDeviceId() << activeInfo.GetSensorTypeId();
     if (pkt.ChkRWError()) {
         SEN_HILOGE("Packet write data failed");
         return;

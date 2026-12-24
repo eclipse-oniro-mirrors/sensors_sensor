@@ -544,6 +544,8 @@ typedef struct SensorActiveInfo {
     int32_t sensorId = -1;   /**< Sensor ID */
     int64_t samplingPeriodNs = -1;  /**< Sample period, in ns */
     int64_t maxReportDelayNs = -1;  /**< Maximum Report Delay, in ns */
+    int32_t deviceId = -1;   /**< Device ID */
+    int32_t sensorTypeId = -1;   /**< Sensor type ID */
 } SensorActiveInfo;
 
 typedef struct FusionPressureData {

@@ -768,7 +768,7 @@ void SensorServiceClient::HandleNetPacke(NetPacket &pkt)
     }
     SensorActiveInfo sensorActiveInfo;
     pkt >> sensorActiveInfo.pid >> sensorActiveInfo.sensorId >> sensorActiveInfo.samplingPeriodNs >>
-        sensorActiveInfo.maxReportDelayNs;
+        sensorActiveInfo.maxReportDelayNs >> sensorActiveInfo.deviceId >> sensorActiveInfo.sensorTypeId;
     if (pkt.ChkRWError()) {
         SEN_HILOGE("Packet read type failed");
         return;

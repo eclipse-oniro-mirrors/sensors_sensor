@@ -548,6 +548,64 @@ HWTEST_F(SensorPowerPolicyTest, ReportActiveInfo_004, TestSize.Level1)
 }
 
 /**
+ * @tc.name: ReportActiveInfo_005
+ * @tc.desc: The ACTIVE_INFO packet carries the full sensor identity: the device ID and
+ *           sensor type ID are delivered to the client in addition to the sampling
+ *           parameters, so the receiver can tell which sensor is enabled.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SensorPowerPolicyTest, ReportActiveInfo_005, TestSize.Level1)
+{
+    int32_t fds[2] = { -1, -1 };
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+    std::vector<SessionPtr> sessionList;
+    sessionList.push_back(std::make_shared<StreamSession>("sensor_ut", fds[0], 0, TEST_PID));
+    ActiveInfo activeInfo(TEST_PID, TEST_DEVICE_ID, TEST_SENSOR_TYPE, TEST_SENSOR_ID, TEST_SAMPLING_PERIOD_NS,
+        TEST_MAX_REPORT_DELAY_NS);
+    SensorPowerPolicy::GetInstance().ReportActiveInfo(activeInfo, sessionList);
+    char buf[128] = {};
+    ssize_t len = read(fds[1], buf, sizeof(buf));
+    close(fds[0]);
+    close(fds[1]);
+    ASSERT_GE(len, static_cast<ssize_t>(sizeof(PackHead)));
+    // The frame is PackHead{msgId, payload size} followed by the serialized fields.
+    MessageId msgId = MessageId::INVALID;
+    size_t payloadSize = 0;
+    ASSERT_EQ(memcpy_s(&msgId, sizeof(msgId), buf, sizeof(msgId)), EOK);
+    ASSERT_EQ(memcpy_s(&payloadSize, sizeof(payloadSize), buf + sizeof(msgId), sizeof(payloadSize)), EOK);
+    EXPECT_EQ(msgId, MessageId::ACTIVE_INFO);
+    // pid, sensorId, deviceId, sensorTypeId are int32; samplingPeriodNs and maxReportDelayNs are int64.
+    const size_t expectedPayloadSize = 4 * sizeof(int32_t) + 2 * sizeof(int64_t);
+    EXPECT_EQ(payloadSize, expectedPayloadSize);
+    ASSERT_EQ(len, static_cast<ssize_t>(sizeof(PackHead) + expectedPayloadSize));
+    // Decode the payload in the write order of ReportActiveInfo.
+    const char *payload = buf + sizeof(PackHead);
+    int32_t pid = 0;
+    int32_t sensorId = 0;
+    int64_t samplingPeriodNs = 0;
+    int64_t maxReportDelayNs = 0;
+    int32_t deviceId = 0;
+    int32_t sensorTypeId = 0;
+    ASSERT_EQ(memcpy_s(&pid, sizeof(pid), payload, sizeof(pid)), EOK);
+    payload += sizeof(pid);
+    ASSERT_EQ(memcpy_s(&sensorId, sizeof(sensorId), payload, sizeof(sensorId)), EOK);
+    payload += sizeof(sensorId);
+    ASSERT_EQ(memcpy_s(&samplingPeriodNs, sizeof(samplingPeriodNs), payload, sizeof(samplingPeriodNs)), EOK);
+    payload += sizeof(samplingPeriodNs);
+    ASSERT_EQ(memcpy_s(&maxReportDelayNs, sizeof(maxReportDelayNs), payload, sizeof(maxReportDelayNs)), EOK);
+    payload += sizeof(maxReportDelayNs);
+    ASSERT_EQ(memcpy_s(&deviceId, sizeof(deviceId), payload, sizeof(deviceId)), EOK);
+    payload += sizeof(deviceId);
+    ASSERT_EQ(memcpy_s(&sensorTypeId, sizeof(sensorTypeId), payload, sizeof(sensorTypeId)), EOK);
+    EXPECT_EQ(pid, TEST_PID);
+    EXPECT_EQ(sensorId, TEST_SENSOR_ID);
+    EXPECT_EQ(samplingPeriodNs, TEST_SAMPLING_PERIOD_NS);
+    EXPECT_EQ(maxReportDelayNs, TEST_MAX_REPORT_DELAY_NS);
+    EXPECT_EQ(deviceId, TEST_DEVICE_ID);
+    EXPECT_EQ(sensorTypeId, TEST_SENSOR_TYPE);
+}
+
+/**
  * @tc.name: DeleteDeathPidSensorInfo_001
  * @tc.desc: Test DeleteDeathPidSensorInfo erases the pid and tolerates unknown pids.
  * @tc.type: FUNC

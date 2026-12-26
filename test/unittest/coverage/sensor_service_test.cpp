@@ -233,9 +233,10 @@ HWTEST_F(SensorServiceTest, SensorServiceTest_TransferClientRemoteObject_005, Te
 
 /**
  * @tc.name: SensorServiceTest_SensorClientsQuota_001
- * @tc.desc: A full broadcast list self-heals: dead entries are swept before a live
- *           client is rejected, while a list full of live entries rejects newcomers
- *           with a propagated error instead of dropping them silently
+ * @tc.desc: A full broadcast list simply rejects newcomers with a propagated error
+ *           instead of dropping them silently; registered entries (dead ones
+ *           included) are kept as they were on rejection, because reclamation is
+ *           death-notification based, per pid
  * @tc.type: FUNC
  */
 HWTEST_F(SensorServiceTest, SensorServiceTest_SensorClientsQuota_001, TestSize.Level1)
@@ -244,13 +245,13 @@ HWTEST_F(SensorServiceTest, SensorServiceTest_SensorClientsQuota_001, TestSize.L
     ASSERT_NE(service, nullptr);
     auto &clients = service->clientInfo_.sensorClients_;
     const uint32_t used = static_cast<uint32_t>(clients.size());
-    std::vector<sptr<IRemoteObject>> aliveClients;
+    std::vector<sptr<IRemoteObject>> registered;
     // Fill the list with live objects up to two slots below the cap.
     for (uint32_t i = used; i < MAX_SUPPORT_CHANNEL - 2; ++i) {
         sptr<IRemoteObject> alive = new (std::nothrow) IPCObjectStub();
         ASSERT_NE(alive, nullptr);
         EXPECT_TRUE(service->clientInfo_.SaveSensorClient(alive));
-        aliveClients.push_back(alive);
+        registered.push_back(alive);
     }
     ASSERT_EQ(clients.size(), MAX_SUPPORT_CHANNEL - 2);
     // The last two slots go to dead objects.
@@ -260,27 +261,22 @@ HWTEST_F(SensorServiceTest, SensorServiceTest_SensorClientsQuota_001, TestSize.L
     ASSERT_NE(dead2, nullptr);
     EXPECT_TRUE(service->clientInfo_.SaveSensorClient(dead1));
     EXPECT_TRUE(service->clientInfo_.SaveSensorClient(dead2));
+    registered.push_back(dead1);
+    registered.push_back(dead2);
     ASSERT_EQ(clients.size(), MAX_SUPPORT_CHANNEL);
-    // The list is full, but the dead entries are swept and the live one is accepted.
-    sptr<IRemoteObject> live = new (std::nothrow) IPCObjectStub();
-    ASSERT_NE(live, nullptr);
-    EXPECT_TRUE(service->clientInfo_.SaveSensorClient(live));
-    EXPECT_FALSE(InSensorClients(service, dead1));
-    EXPECT_FALSE(InSensorClients(service, dead2));
-    EXPECT_EQ(clients.size(), MAX_SUPPORT_CHANNEL - 1);
-    aliveClients.push_back(live);
-    // Fill the last slot and confirm a live-only full list rejects newcomers.
-    sptr<IRemoteObject> last = new (std::nothrow) IPCObjectStub();
-    ASSERT_NE(last, nullptr);
-    EXPECT_TRUE(service->clientInfo_.SaveSensorClient(last));
-    aliveClients.push_back(last);
+    // A full list rejects a newcomer with a propagated error instead of failing
+    // silently.
     sptr<IRemoteObject> overflow = new (std::nothrow) IPCObjectStub();
     ASSERT_NE(overflow, nullptr);
     EXPECT_FALSE(service->clientInfo_.SaveSensorClient(overflow));
-    // The IPC entry propagates the rejection to the caller instead of failing silently.
     EXPECT_EQ(service->TransferClientRemoteObject(overflow), EXCEED_SENSOR_CLIENTS_ERR);
     EXPECT_FALSE(InSensorClients(service, overflow));
-    for (const auto &client : aliveClients) {
+    // The rejection cleans nothing up: the registered entries, dead ones
+    // included, are left exactly as they were.
+    EXPECT_TRUE(InSensorClients(service, dead1));
+    EXPECT_TRUE(InSensorClients(service, dead2));
+    EXPECT_EQ(clients.size(), MAX_SUPPORT_CHANNEL);
+    for (const auto &client : registered) {
         service->clientInfo_.DestroySensorClient(client);
     }
     service->clientInfo_.DestroyClientPid(overflow);

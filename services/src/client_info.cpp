@@ -888,13 +888,6 @@ bool ClientInfo::SaveSensorClient(const sptr<IRemoteObject> &sensorClient)
         return true;
     }
     if (sensorClients_.size() >= MAX_SUPPORT_CHANNEL) {
-        // Self-heal before rejecting: a dead proxy never gets another death
-        // notification, so stale slots can only be reclaimed here. This keeps a
-        // poisoned list from silently rejecting every future legitimate client.
-        sensorClients_.erase(std::remove_if(sensorClients_.begin(), sensorClients_.end(),
-            [](const sptr<IRemoteObject> &client) { return client->IsObjectDead(); }), sensorClients_.end());
-    }
-    if (sensorClients_.size() >= MAX_SUPPORT_CHANNEL) {
         SEN_HILOGE("The maximum number of supported clients has been exceeded");
         return false;
     }

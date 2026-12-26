@@ -91,7 +91,7 @@ private:
         sptr<SensorService> server_ = nullptr;
     };
 
-    void RegisterClientDeathRecipient(sptr<IRemoteObject> sensorClient, int32_t pid);
+    bool RegisterClientDeathRecipient(sptr<IRemoteObject> sensorClient, int32_t pid);
     bool InitSensorPolicy();
     void ReportOnChangeData(const SensorDescription &sensorDesc);
     ErrCode DisableSensor(const SensorDescription &sensorDesc, int32_t pid);

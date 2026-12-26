@@ -34,6 +34,15 @@
 namespace OHOS {
 namespace Sensors {
 using Security::AccessToken::AccessTokenID;
+
+// Upper bound of client slots: one registered sensor client consumes one entry of
+// the pid mapping (clientPidMap_) and one entry of the broadcast list (sensorClients_).
+constexpr uint32_t MAX_SUPPORT_CHANNEL = 200;
+// A healthy client process transfers exactly one stub (SensorServiceClient is a
+// per-process singleton). The small margin only tolerates abnormal-but-legitimate
+// callers while bounding how many slots a single misbehaving process can occupy.
+constexpr uint32_t MAX_SENSOR_CLIENTS_PER_PID = 8;
+
 class ClientInfo : public Singleton<ClientInfo> {
 public:
     ClientInfo() = default;
@@ -62,6 +71,7 @@ public:
     bool SaveClientPid(const sptr<IRemoteObject> &sensorClient, int32_t pid);
     int32_t FindClientPid(const sptr<IRemoteObject> &sensorClient);
     void DestroyClientPid(const sptr<IRemoteObject> &sensorClient);
+    void DestroyClientByPid(int32_t pid);
     std::vector<SensorDescription> GetSensorIdByPid(int32_t pid);
     void GetSensorChannelInfo(std::vector<SensorChannelInfo> &channelInfo);
     void UpdateCmd(int32_t sensorType, int32_t uid, int32_t cmdType);
@@ -82,8 +92,9 @@ public:
     uint32_t GetDeviceStatus();
     void SetDeviceType(int32_t deviceType);
     int32_t GetDeviceType() const;
-    void SaveSensorClient(const sptr<IRemoteObject> &sensorClient);
+    bool SaveSensorClient(const sptr<IRemoteObject> &sensorClient);
     void DestroySensorClient(const sptr<IRemoteObject> &sensorClient);
+    int32_t GetSensorClientNumByPid(int32_t pid);
     void SendMsgToClient(SensorPlugData info);
     bool IsSubscribe();
 

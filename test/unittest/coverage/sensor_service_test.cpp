@@ -101,6 +101,16 @@ bool InSensorClients(SensorService *service, const sptr<IRemoteObject> &client)
     return std::find(clients.begin(), clients.end(), client) != clients.end();
 }
 
+// Simulates a remote proxy whose target process has died: it reports dead before
+// the service registers a death recipient for it.
+class DeadClientStub : public IPCObjectStub {
+public:
+    bool IsObjectDead() const override
+    {
+        return true;
+    }
+};
+
 void SetBlockPolicyIssuedByTestPid()
 {
     std::vector<int32_t> sensorTypes = { TEST_SENSOR_TYPE };
@@ -112,7 +122,7 @@ void SetBlockPolicyIssuedByTestPid()
 
 /**
  * @tc.name: SensorServiceTest_TransferClientRemoteObject_001
- * @tc.desc: Transfer a null remote object; nothing is registered and no crash happens
+ * @tc.desc: Transfer a null remote object; the registration is rejected without a crash
  * @tc.type: FUNC
  */
 HWTEST_F(SensorServiceTest, SensorServiceTest_TransferClientRemoteObject_001, TestSize.Level1)
@@ -120,7 +130,7 @@ HWTEST_F(SensorServiceTest, SensorServiceTest_TransferClientRemoteObject_001, Te
     SensorService *service = GetService();
     ASSERT_NE(service, nullptr);
     sptr<IRemoteObject> nullClient = nullptr;
-    EXPECT_EQ(service->TransferClientRemoteObject(nullClient), ERR_OK);
+    EXPECT_EQ(service->TransferClientRemoteObject(nullClient), INVALID_POINTER);
 }
 
 /**
@@ -138,6 +148,138 @@ HWTEST_F(SensorServiceTest, SensorServiceTest_TransferClientRemoteObject_002, Te
     EXPECT_EQ(service->TransferClientRemoteObject(client), ERR_OK);
     EXPECT_EQ(service->clientInfo_.FindClientPid(client), IPCSkeleton::GetCallingPid());
     EXPECT_TRUE(InSensorClients(service, client));
+}
+
+/**
+ * @tc.name: SensorServiceTest_TransferClientRemoteObject_003
+ * @tc.desc: Transferring the same remote object repeatedly occupies exactly one slot:
+ *           registration is idempotent, so the single death notification of the object
+ *           is enough to reclaim it and no dead proxy is left behind
+ * @tc.type: FUNC
+ */
+HWTEST_F(SensorServiceTest, SensorServiceTest_TransferClientRemoteObject_003, TestSize.Level1)
+{
+    SensorService *service = GetService();
+    ASSERT_NE(service, nullptr);
+    sptr<IRemoteObject> client = new (std::nothrow) IPCObjectStub();
+    ASSERT_NE(client, nullptr);
+    // A misbehaving caller transfers the same object many times.
+    EXPECT_EQ(service->TransferClientRemoteObject(client), ERR_OK);
+    EXPECT_EQ(service->TransferClientRemoteObject(client), ERR_OK);
+    EXPECT_EQ(service->TransferClientRemoteObject(client), ERR_OK);
+    EXPECT_TRUE(InSensorClients(service, client));
+    auto &clients = service->clientInfo_.sensorClients_;
+    EXPECT_EQ(std::count(clients.begin(), clients.end(), client), 1);
+    // A single deregistration reclaims the slot completely.
+    EXPECT_EQ(service->DestroyClientRemoteObject(client), ERR_OK);
+    EXPECT_FALSE(InSensorClients(service, client));
+    // And the slot is reusable afterwards.
+    EXPECT_EQ(service->TransferClientRemoteObject(client), ERR_OK);
+    EXPECT_TRUE(InSensorClients(service, client));
+    service->clientInfo_.DestroySensorClient(client);
+    service->clientInfo_.DestroyClientPid(client);
+}
+
+/**
+ * @tc.name: SensorServiceTest_TransferClientRemoteObject_004
+ * @tc.desc: Transferring an already dead remote object is rejected and consumes no slot
+ * @tc.type: FUNC
+ */
+HWTEST_F(SensorServiceTest, SensorServiceTest_TransferClientRemoteObject_004, TestSize.Level1)
+{
+    SensorService *service = GetService();
+    ASSERT_NE(service, nullptr);
+    sptr<IRemoteObject> deadClient = new (std::nothrow) DeadClientStub();
+    ASSERT_NE(deadClient, nullptr);
+    EXPECT_EQ(service->TransferClientRemoteObject(deadClient), INVALID_POINTER);
+    EXPECT_FALSE(InSensorClients(service, deadClient));
+    EXPECT_EQ(service->clientInfo_.FindClientPid(deadClient), TEST_INVALID_PID);
+}
+
+/**
+ * @tc.name: SensorServiceTest_TransferClientRemoteObject_005
+ * @tc.desc: A single calling process cannot occupy more than MAX_SENSOR_CLIENTS_PER_PID
+ *           broadcast slots; already-transferred objects stay idempotent beyond the quota
+ * @tc.type: FUNC
+ */
+HWTEST_F(SensorServiceTest, SensorServiceTest_TransferClientRemoteObject_005, TestSize.Level1)
+{
+    SensorService *service = GetService();
+    ASSERT_NE(service, nullptr);
+    const int32_t callingPid = IPCSkeleton::GetCallingPid();
+    const int32_t used = service->clientInfo_.GetSensorClientNumByPid(callingPid);
+    std::vector<sptr<IRemoteObject>> clients;
+    for (int32_t i = used; i < static_cast<int32_t>(MAX_SENSOR_CLIENTS_PER_PID); ++i) {
+        sptr<IRemoteObject> client = new (std::nothrow) IPCObjectStub();
+        ASSERT_NE(client, nullptr);
+        EXPECT_EQ(service->TransferClientRemoteObject(client), ERR_OK);
+        EXPECT_TRUE(InSensorClients(service, client));
+        clients.push_back(client);
+    }
+    sptr<IRemoteObject> extra = new (std::nothrow) IPCObjectStub();
+    ASSERT_NE(extra, nullptr);
+    EXPECT_EQ(service->TransferClientRemoteObject(extra), EXCEED_SENSOR_CLIENTS_ERR);
+    EXPECT_FALSE(InSensorClients(service, extra));
+    EXPECT_EQ(service->clientInfo_.FindClientPid(extra), TEST_INVALID_PID);
+    // Re-transferring the already registered objects never consumes a new slot.
+    for (const auto &client : clients) {
+        EXPECT_EQ(service->TransferClientRemoteObject(client), ERR_OK);
+    }
+    for (const auto &client : clients) {
+        service->clientInfo_.DestroySensorClient(client);
+        service->clientInfo_.DestroyClientPid(client);
+    }
+}
+
+/**
+ * @tc.name: SensorServiceTest_SensorClientsQuota_001
+ * @tc.desc: A full broadcast list simply rejects newcomers with a propagated error
+ *           instead of dropping them silently; registered entries (dead ones
+ *           included) are kept as they were on rejection, because reclamation is
+ *           death-notification based, per pid
+ * @tc.type: FUNC
+ */
+HWTEST_F(SensorServiceTest, SensorServiceTest_SensorClientsQuota_001, TestSize.Level1)
+{
+    SensorService *service = GetService();
+    ASSERT_NE(service, nullptr);
+    auto &clients = service->clientInfo_.sensorClients_;
+    const uint32_t used = static_cast<uint32_t>(clients.size());
+    std::vector<sptr<IRemoteObject>> registered;
+    // Fill the list with live objects up to two slots below the cap.
+    for (uint32_t i = used; i < MAX_SUPPORT_CHANNEL - 2; ++i) {
+        sptr<IRemoteObject> alive = new (std::nothrow) IPCObjectStub();
+        ASSERT_NE(alive, nullptr);
+        EXPECT_TRUE(service->clientInfo_.SaveSensorClient(alive));
+        registered.push_back(alive);
+    }
+    ASSERT_EQ(clients.size(), MAX_SUPPORT_CHANNEL - 2);
+    // The last two slots go to dead objects.
+    sptr<IRemoteObject> dead1 = new (std::nothrow) DeadClientStub();
+    sptr<IRemoteObject> dead2 = new (std::nothrow) DeadClientStub();
+    ASSERT_NE(dead1, nullptr);
+    ASSERT_NE(dead2, nullptr);
+    EXPECT_TRUE(service->clientInfo_.SaveSensorClient(dead1));
+    EXPECT_TRUE(service->clientInfo_.SaveSensorClient(dead2));
+    registered.push_back(dead1);
+    registered.push_back(dead2);
+    ASSERT_EQ(clients.size(), MAX_SUPPORT_CHANNEL);
+    // A full list rejects a newcomer with a propagated error instead of failing
+    // silently.
+    sptr<IRemoteObject> overflow = new (std::nothrow) IPCObjectStub();
+    ASSERT_NE(overflow, nullptr);
+    EXPECT_FALSE(service->clientInfo_.SaveSensorClient(overflow));
+    EXPECT_EQ(service->TransferClientRemoteObject(overflow), EXCEED_SENSOR_CLIENTS_ERR);
+    EXPECT_FALSE(InSensorClients(service, overflow));
+    // The rejection cleans nothing up: the registered entries, dead ones
+    // included, are left exactly as they were.
+    EXPECT_TRUE(InSensorClients(service, dead1));
+    EXPECT_TRUE(InSensorClients(service, dead2));
+    EXPECT_EQ(clients.size(), MAX_SUPPORT_CHANNEL);
+    for (const auto &client : registered) {
+        service->clientInfo_.DestroySensorClient(client);
+    }
+    service->clientInfo_.DestroyClientPid(overflow);
 }
 
 /**
@@ -242,6 +384,35 @@ HWTEST_F(SensorServiceTest, SensorServiceTest_ProcessDeathObserver_003, TestSize
     EXPECT_EQ(service->clientInfo_.FindClientPid(client), TEST_INVALID_PID);
     EXPECT_FALSE(InSensorClients(service, client));
     EXPECT_FALSE(SensorDataBlockPolicy::GetInstance().IsSensorDataBlocked(TEST_TARGET_PID, TEST_SENSOR_TYPE));
+}
+
+/**
+ * @tc.name: SensorServiceTest_ProcessDeathObserver_004
+ * @tc.desc: One death notification reclaims every record registered by the dead
+ *           process, not only the stub that died: other objects it transferred
+ *           (e.g. foreign ones that never deliver their own notification) are
+ *           removed from both the pid mapping and the broadcast list
+ * @tc.type: FUNC
+ */
+HWTEST_F(SensorServiceTest, SensorServiceTest_ProcessDeathObserver_004, TestSize.Level1)
+{
+    SensorService *service = GetService();
+    ASSERT_NE(service, nullptr);
+    sptr<IRemoteObject> deadClient = new (std::nothrow) IPCObjectStub();
+    sptr<IRemoteObject> otherClient = new (std::nothrow) IPCObjectStub();
+    ASSERT_NE(deadClient, nullptr);
+    ASSERT_NE(otherClient, nullptr);
+    // Both objects were registered by the same (misbehaving) process.
+    service->RegisterClientDeathRecipient(deadClient, TEST_PID);
+    service->RegisterClientDeathRecipient(otherClient, TEST_PID);
+    EXPECT_TRUE(service->clientInfo_.SaveSensorClient(deadClient));
+    EXPECT_TRUE(service->clientInfo_.SaveSensorClient(otherClient));
+    // The death notification of one object reclaims the whole pid.
+    service->ProcessDeathObserver(deadClient);
+    EXPECT_EQ(service->clientInfo_.FindClientPid(deadClient), TEST_INVALID_PID);
+    EXPECT_EQ(service->clientInfo_.FindClientPid(otherClient), TEST_INVALID_PID);
+    EXPECT_FALSE(InSensorClients(service, deadClient));
+    EXPECT_FALSE(InSensorClients(service, otherClient));
 }
 
 /**

@@ -957,30 +957,42 @@ void SensorService::ProcessDeathObserver(const wptr<IRemoteObject> &object)
     DelSession(pid);
     clientInfo_.DelActiveInfoCBPid(pid);
     clientInfo_.DestroySensorChannel(pid);
-    clientInfo_.DestroyClientPid(client);
-    // The client stays in the sensorClients_ broadcast list for its whole process
-    // lifetime; remove it here as the last-resort cleanup.
-    clientInfo_.DestroySensorClient(client);
+    // Every record kept for the dead process is reclaimed by its pid: its own stub
+    // plus any other remote object it registered (foreign objects included), so a
+    // single death notification leaves no residual slot behind.
+    clientInfo_.DestroyClientByPid(pid);
     clientInfo_.DestroyCmd(clientInfo_.GetUidByPid(pid));
 }
 
-void SensorService::RegisterClientDeathRecipient(sptr<IRemoteObject> sensorClient, int32_t pid)
+bool SensorService::RegisterClientDeathRecipient(sptr<IRemoteObject> sensorClient, int32_t pid)
 {
     CALL_LOG_ENTER;
-    CHKPV(sensorClient);
+    CHKPF(sensorClient);
     // Idempotent: the client may already be registered when it transferred its remote
     // object first; AddDeathRecipient ignores duplicates, so skip directly.
     if (clientInfo_.FindClientPid(sensorClient) != INVALID_PID) {
         SEN_HILOGD("Client death recipient already registered, pid:%{public}d", pid);
-        return;
+        return true;
     }
     std::lock_guard<std::mutex> clientDeathObserverLock(clientDeathObserverMutex_);
     if (clientDeathObserver_ == nullptr) {
         clientDeathObserver_ = new (std::nothrow) DeathRecipientTemplate(*const_cast<SensorService *>(this));
-        CHKPV(clientDeathObserver_);
+        CHKPF(clientDeathObserver_);
     }
-    sensorClient->AddDeathRecipient(clientDeathObserver_);
-    clientInfo_.SaveClientPid(sensorClient, pid);
+    // A proxy refuses to register a death recipient once its target process is dead;
+    // keeping such a client would leak the slot because the death notification has
+    // already been delivered. A local stub cannot carry a death recipient at all
+    // (in-process native callers), so only the proxy result is fatal.
+    const bool isProxy = sensorClient->IsProxyObject();
+    if (isProxy && !sensorClient->AddDeathRecipient(clientDeathObserver_)) { // LCOV_EXCL_START
+        SEN_HILOGE("AddDeathRecipient failed, pid:%{public}d", pid);
+        return false;
+    } // LCOV_EXCL_STOP
+    if (!clientInfo_.SaveClientPid(sensorClient, pid)) { // LCOV_EXCL_START
+        SEN_HILOGE("SaveClientPid failed, pid:%{public}d", pid);
+        return false;
+    } // LCOV_EXCL_STOP
+    return true;
 }
 
 int32_t SensorService::Dump(int32_t fd, const std::vector<std::u16string> &args)
@@ -1220,11 +1232,37 @@ ErrCode SensorService::SetDeviceStatus(uint32_t deviceStatus)
 ErrCode SensorService::TransferClientRemoteObject(const sptr<IRemoteObject> &sensorClient)
 {
     CALL_LOG_ENTER;
+    // This IPC entry is reachable by any app holding the SA proxy and the remote
+    // object is fully caller-controlled untrusted input: it is validated, bounded
+    // per caller, and failures are reported instead of silently dropped.
+    CHKPR(sensorClient, INVALID_POINTER);
+    const int32_t pid = GetCallingPid();
+    if (pid < 0) { // LCOV_EXCL_START
+        SEN_HILOGE("client pid is invalid, pid:%{public}d", pid);
+        return CLIENT_PID_INVALID_ERR;
+    } // LCOV_EXCL_STOP
+    if (sensorClient->IsObjectDead()) {
+        SEN_HILOGE("sensor client is already dead, pid:%{public}d", pid);
+        return INVALID_POINTER;
+    }
+    // An already-transferred object is idempotent and consumes no extra slot; a
+    // single calling process must not occupy an unbounded number of slots.
+    if ((clientInfo_.FindClientPid(sensorClient) == INVALID_PID) &&
+        (static_cast<uint32_t>(clientInfo_.GetSensorClientNumByPid(pid)) >= MAX_SENSOR_CLIENTS_PER_PID)) {
+        SEN_HILOGE("exceeds MAX_SENSOR_CLIENTS_PER_PID, pid:%{public}d", pid);
+        return EXCEED_SENSOR_CLIENTS_ERR;
+    }
+    if (!RegisterClientDeathRecipient(sensorClient, pid)) { // LCOV_EXCL_START
+        SEN_HILOGE("RegisterClientDeathRecipient failed, pid:%{public}d", pid);
+        return EXCEED_SENSOR_CLIENTS_ERR;
+    } // LCOV_EXCL_STOP
     // Register the death recipient before saving the client: a client which only
     // transferred its remote object without creating a data channel yet must also be
     // removed from the sensorClients_ broadcast list when it dies.
-    RegisterClientDeathRecipient(sensorClient, GetCallingPid());
-    clientInfo_.SaveSensorClient(sensorClient);
+    if (!clientInfo_.SaveSensorClient(sensorClient)) {
+        SEN_HILOGE("SaveSensorClient failed, pid:%{public}d", pid);
+        return EXCEED_SENSOR_CLIENTS_ERR;
+    }
     return ERR_OK;
 }
 

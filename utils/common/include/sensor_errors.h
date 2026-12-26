@@ -98,6 +98,7 @@ enum {
     RESUME_ERR = SUSPEND_ERR + 1,
     RESET_ERR = RESUME_ERR + 1,
     CONNECT_TRANSFORM_ERR = RESET_ERR + 1,
+    EXCEED_SENSOR_CLIENTS_ERR = CONNECT_TRANSFORM_ERR + 1,
 };
 
 // Error code for Sensor utils

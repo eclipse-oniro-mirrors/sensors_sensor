@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 
+#include <algorithm>
+
 #include "i_sensor_client.h"
 #include "permission_util.h"
 #include "securec.h"
@@ -35,7 +37,6 @@ constexpr int32_t INVALID_PID = -1;
 constexpr int32_t INVALID_UID = -1;
 constexpr int32_t MIN_MAP_SIZE = 0;
 constexpr uint32_t NO_STORE_EVENT = -2;
-constexpr uint32_t MAX_SUPPORT_CHANNEL = 200;
 constexpr uint32_t MAX_DUMP_DATA_SIZE = 10;
 } // namespace
 
@@ -556,6 +557,40 @@ void ClientInfo::DestroyClientPid(const sptr<IRemoteObject> &sensorClient)
     clientPidMap_.erase(it);
 }
 
+void ClientInfo::DestroyClientByPid(int32_t pid)
+{
+    CALL_LOG_ENTER;
+    if (pid <= INVALID_PID) {
+        SEN_HILOGE("Invalid pid:%{public}d", pid);
+        return;
+    }
+    // Reclaim every record the dead process registered: a misbehaving caller may have
+    // transferred several remote objects (including foreign ones whose own death
+    // notification never fires). The one delivered notification must be enough.
+    // Collect the objects under the pid mapping lock, then drop them from the
+    // broadcast list without holding both locks at the same time.
+    std::vector<sptr<IRemoteObject>> objects;
+    {
+        std::lock_guard<std::mutex> lock(clientPidMutex_);
+        for (auto it = clientPidMap_.begin(); it != clientPidMap_.end();) {
+            if (it->second == pid) {
+                objects.push_back(it->first);
+                it = clientPidMap_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    if (objects.empty()) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(sensorClientMutex_);
+    for (const auto &object : objects) {
+        sensorClients_.erase(std::remove(sensorClients_.begin(), sensorClients_.end(), object),
+            sensorClients_.end());
+    }
+}
+
 void ClientInfo::ClearEvent()
 {
     std::lock_guard<std::mutex> lock(eventMutex_);
@@ -840,16 +875,24 @@ uint32_t ClientInfo::GetDeviceStatus()
     return deviceStatus_;
 }
 
-void ClientInfo::SaveSensorClient(const sptr<IRemoteObject> &sensorClient)
+bool ClientInfo::SaveSensorClient(const sptr<IRemoteObject> &sensorClient)
 {
     CALL_LOG_ENTER;
-    CHKPV(sensorClient);
+    CHKPF(sensorClient);
     std::lock_guard<std::mutex> lock(sensorClientMutex_);
+    // The same client may transfer its remote object repeatedly (e.g. re-init after a
+    // service reconnect). Registration must be idempotent: a duplicated entry would
+    // outlive the single death notification of that object and leak the slot forever.
+    if (std::find(sensorClients_.begin(), sensorClients_.end(), sensorClient) != sensorClients_.end()) {
+        SEN_HILOGD("sensor client is already registered");
+        return true;
+    }
     if (sensorClients_.size() >= MAX_SUPPORT_CHANNEL) {
         SEN_HILOGE("The maximum number of supported clients has been exceeded");
-        return;
+        return false;
     }
     sensorClients_.push_back(sensorClient);
+    return true;
 }
 
 void ClientInfo::DestroySensorClient(const sptr<IRemoteObject> &sensorClient)
@@ -857,10 +900,28 @@ void ClientInfo::DestroySensorClient(const sptr<IRemoteObject> &sensorClient)
     CALL_LOG_ENTER;
     CHKPV(sensorClient);
     std::lock_guard<std::mutex> lock(sensorClientMutex_);
-    auto it = std::find(sensorClients_.begin(), sensorClients_.end(), sensorClient);
-    if (it != sensorClients_.end()) {
-        sensorClients_.erase(it);
+    // Defense in depth: erase every occurrence. SaveSensorClient deduplicates, but
+    // the single death notification of the object must reclaim all of its entries
+    // in case a duplicate ever slips in (legacy state or future regression).
+    sensorClients_.erase(std::remove(sensorClients_.begin(), sensorClients_.end(), sensorClient),
+        sensorClients_.end());
+}
+
+int32_t ClientInfo::GetSensorClientNumByPid(int32_t pid)
+{
+    CALL_LOG_ENTER;
+    if (pid <= INVALID_PID) {
+        SEN_HILOGE("Invalid pid:%{public}d", pid);
+        return 0;
     }
+    std::lock_guard<std::mutex> lock(clientPidMutex_);
+    int32_t count = 0;
+    for (const auto &it : clientPidMap_) {
+        if (it.second == pid) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 void ClientInfo::SendMsgToClient(SensorPlugData info)
